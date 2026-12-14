@@ -57,7 +57,7 @@ static const Opt VOL[] __attribute__((unused)) = { { "10", "10%" }, { "20", "20%
 static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "lavender", "Lavender" }, { "plum", "Plum" }, { "magenta", "Magenta" }, { "coral", "Coral" }, { "peach", "Peach" }, { "sand", "Sand" }, { "olive", "Olive" }, { "mint", "Mint" }, { "ocean", "Ocean" }, { "slate", "Slate" }, { "graphite", "Graphite" } };
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_N };
+enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_KEYS, P_N };
 typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
@@ -201,7 +201,9 @@ static void swatch_act(int i, int b) { (void)b; store_set("accent", i == 0 ? "lo
    code finds them. A sheet says so, shows the code (the same one for 10 minutes), and opens a new issue with it in */
 #include "core/applog.h"
 #include "core/crashrep.h"
-#ifdef SB_REPO
+#ifdef SB_MACOS
+#define SB_ISSUES "https://github.com/baba2077/stremio-origin-macos/issues/new"
+#elif defined(SB_REPO)
 #define SB_ISSUES "https://github.com/stremio-origin/" SB_REPO "/issues/new" /* the app's own repository (iPhone: ios, Android: android-phone) */
 #else
 #define SB_ISSUES "https://github.com/stremio-origin/android-phone/issues/new" /* the phone app's own repository */
@@ -245,11 +247,20 @@ static void lg_draw(float a) {
 }
 static const PhSheet lgSheet = { lg_draw, NULL, NULL };
 static void logs_act(int a, int b) { (void)a; (void)b; LG.state = 2; LG.out[0] = 0; ph_sheet_open(&lgSheet); } /* (the reason first: lg_reason starts the share) */
-static void tmdb_act(int a, int b) { (void)a; (void)b; tmdb_key_clear(); toast(T("Titles and descriptions in English"), 2000, NULL); }
+static void tmdb_act(int a, int b) { (void)a; (void)b; tmdb_key_clear(); app_refresh_boards(); toast(T("TMDB API key removed"), 2000, NULL); }
 #ifdef SB_MACOS
 static void tmdb_paste_act(int a, int b) { (void)a; (void)b; char *c = SDL_GetClipboardText();
   if (!c || !*c || !tmdb_key_set(c)) { toast(T("Copy a valid TMDB API key first"), 2400, NULL); if (c) SDL_free(c); return; }
-  SDL_free(c); toast(T("TMDB key saved"), 2000, NULL); }
+  SDL_free(c); app_refresh_boards(); toast(T("TMDB API key saved"), 2000, NULL); }
+static void tmdb_url_act(int a, int b) { (void)a; (void)b; const char *u = "https://www.themoviedb.org/settings/api"; if (!pplat_open_url(u)) toast(u, 3000, NULL); }
+static void trakt_paste_act(int a, int b) { (void)a; (void)b; char *c = SDL_GetClipboardText();
+  if (!c || !*c || !trakt_key_set(c)) { toast(T("Copy a valid Trakt Client ID first"), 2400, NULL); if (c) SDL_free(c); return; }
+  SDL_free(c); toast(T("Trakt Client ID saved"), 2000, NULL); }
+static void trakt_paste_connect_act(int a, int b) { (void)a; (void)b; char *c = SDL_GetClipboardText();
+  if (!c || !*c || !trakt_key_set(c)) { toast(T("Copy a valid Trakt Client ID first"), 2400, NULL); if (c) SDL_free(c); return; }
+  SDL_free(c); toast(T("Trakt Client ID saved"), 1800, NULL); tk_link(0, 0); }
+static void trakt_clear_act(int a, int b) { (void)a; (void)b; scrobble_unlink(); trakt_key_clear(); board_invalidate(); toast(T("Trakt Client ID removed"), 2000, NULL); }
+static void trakt_url_act(int a, int b) { (void)a; (void)b; const char *u = "https://trakt.tv/oauth/applications/new"; if (!pplat_open_url(u)) toast(u, 3000, NULL); }
 #endif
 static void lang_pick(int i) { if (i < 0 || i >= i18n_lang_count() + 1) return; store_set("uiLang", i == 0 ? "auto" : i18n_lang_code(i - 1)); store_flush(); toast(T("The app restarts in the new language"), 2000, NULL); i18n_init(plat_asset_dir(), store_get("uiLang", "auto")); text_set_rtl(i18n_rtl()); }
 static void lang_row(int i, int b) { (void)b; const char *cur = store_get("uiLang", "auto"); const char *code = i ? i18n_lang_code(i - 1) : "auto"; if (strcmp(cur, code)) lang_pick(i); }
@@ -358,10 +369,75 @@ static int direct; /* opened at a page from elsewhere: Back and a swipe go back 
 static float sbKNow; float ph_settings_back_k(void) { return sbKNow; } /* (how far it is swiped back to where it was opened from: the bar follows) */
 static void s_enter(const void *p) { (void)p; bg_clear(); if (phSettingsPage >= 0) { S.page = phSettingsPage; direct = 1; } else { S.page = P_MAIN; direct = 0; } phSettingsPage = -1; S.code[0] = 0; }
 void ph_settings_downloads(void) { phSettingsPage = P_DL; dscP = &phDl; dscId = SCR_DISC; }
-/* the header: the page's name large in the middle; scrolled, it gathers into the slim glass bar (as the Library's) */
-static void s_head(const char *title, float pos) {
+static int page_parent(int p) { return p == P_SUBS || p == P_AUDIO ? P_PLAY : p == P_ROWS ? P_LOOK : P_MAIN; } /* Subtitles and Audio live inside Playback */
+static const char *page_name(int p) {
+  switch (p) {
+    case P_MAIN: return T("Settings");
+    case P_PLAY: return T("Playback");
+    case P_SUBS: return T("Subtitles");
+    case P_AUDIO: return T("Audio");
+    case P_LOOK: return T("Appearance");
+    case P_LANG: return T("Language");
+    case P_ADDONS: return T("Addons");
+    case P_ABOUT: return T("About");
+    case P_DL: return T("Downloads");
+    case P_TRAKT: return "Trakt";
+    case P_PROF: return T("Profiles");
+    case P_ROWS: return T("Arrange rows");
+    case P_KEYS: return T("API Keys");
+    default: return T("Settings");
+  }
+}
+static void crumb_act(int p, int b);
+/* the header: the page's name large in the middle; nested pages show a clickable breadcrumb path with the current page highlighted */
+static void s_head(int page, const char *title, float pos) {
   float k = clampf(pos / 140, 0, 1); k = k * k * (3 - 2 * k); phone_top_glass(INS_T, k); /* (as Home: the status bar's soft edge, the name on its own pill) */
-  float px = F_H1 + 10 - (F_H1 + 10 - TITLE_SMALL) * k, mw = SB_W - 2 * PAD, fp = ph_fit_px(title, px, 900, -1.0f + 0.6f * k, mw); { float ntw = text_width(title, (int)fp, 900, -1.0f + 0.6f * k), nth = text_line_height((int)fp); ph_title_pill(SB_W / 2 - ntw / 2, INS_T + 34 - 18 * k + (text_line_height((int)px) - nth) / 2.0f, ntw, nth, k); } text_draw(title, SB_W / 2, INS_T + 34 - 18 * k + (text_line_height((int)px) - text_line_height((int)fp)) / 2.0f, (int)fp, 900, TXT, -1.0f + 0.6f * k, mw, ALIGN_CENTER); }
+  int rev[4], chain[4], depth = 0, p = page;
+  while (depth < 4) { rev[depth++] = p; if (p == P_MAIN) break; p = page_parent(p); }
+  for (int i = 0; i < depth; i++) chain[i] = rev[depth - 1 - i];
+  if (depth < 2) {
+    float px = F_H1 + 10 - (F_H1 + 10 - TITLE_SMALL) * k, mw = SB_W - 2 * PAD, fp = ph_fit_px(title, px, 900, -1.0f + 0.6f * k, mw);
+    { float ntw = text_width(title, (int)fp, 900, -1.0f + 0.6f * k), nth = text_line_height((int)fp); ph_title_pill(SB_W / 2 - ntw / 2, INS_T + 34 - 18 * k + (text_line_height((int)px) - nth) / 2.0f, ntw, nth, k); }
+    text_draw(title, SB_W / 2, INS_T + 34 - 18 * k + (text_line_height((int)px) - text_line_height((int)fp)) / 2.0f, (int)fp, 900, TXT, -1.0f + 0.6f * k, mw, ALIGN_CENTER);
+    return;
+  }
+  if (k < 0.99f) {
+    gfx_opacity_push(1 - k);
+    float px = F_H1 + 4, mw = SB_W - 2 * PAD, fp = ph_fit_px(title, px, 900, -0.8f, mw);
+    text_draw(title, SB_W / 2, INS_T + 20 - 12 * k, (int)fp, 900, TXT, -0.8f, mw, ALIGN_CENTER);
+    gfx_opacity_pop();
+  }
+  int fs = (int)(F_SMALL - 2 - k);
+  float lh = text_line_height(fs), ch = lh + 12, padX = 14, sepW = text_width(" \xe2\x80\xba ", fs, 600, 0), ws[4], tot = 0;
+  const char *lbs[4];
+  for (int i = 0; i < depth; i++) {
+    lbs[i] = i == depth - 1 && title && *title ? title : page_name(chain[i]);
+    ws[i] = text_width(lbs[i], fs, i == depth - 1 ? 700 : 600, 0) + (i == depth - 1 ? 2 * padX : 8);
+    tot += ws[i] + (i > 0 ? sepW : 0);
+  }
+  float maxW = SB_W - 2 * PAD; if (tot > maxW) tot = maxW;
+  float by = (INS_T + 92) + ((INS_T + 22) - (INS_T + 92)) * k;
+  float sx = SB_W / 2 - tot / 2;
+  if (k > 0.02f) ph_title_pill(sx, by, tot, ch, k);
+  float cx = sx;
+  for (int i = 0; i < depth; i++) {
+    int cur = i == depth - 1;
+    if (i > 0) {
+      text_draw(" \xe2\x80\xba ", cx + sepW / 2, by + ch / 2 - lh / 2.0f, fs, 600, WHITE_A(105), 0, 0, ALIGN_CENTER);
+      cx += sepW;
+    }
+    if (cur) {
+      gfx_rrect(cx, by, ws[i], ch, ch / 2, col_alpha(ACC, 0.30f));
+      gfx_ring(cx, by, ws[i], ch, ch / 2, 1.2f, col_alpha(ACC2, 0.72f));
+      text_draw(lbs[i], cx + ws[i] / 2, by + ch / 2 - lh / 2.0f, fs, 700, TXT, 0, ws[i] - 8, ALIGN_CENTER);
+    } else {
+      float hv = ph_hover(cx - 4, by - 6, ws[i] + 8, ch + 12);
+      text_draw(lbs[i], cx + ws[i] / 2, by + ch / 2 - lh / 2.0f, fs, 600, WHITE_A((int)(165 + 85 * hv)), 0, ws[i], ALIGN_CENTER);
+      hit_act(cx - 4, by - 8, ws[i] + 8, ch + 16, crumb_act, chain[i], 0);
+    }
+    cx += ws[i];
+  }
+}
 /* the previews: on a real still (the app's own backdrop), centred, as the page and the player will look */
 /* the previews' pictures: always the same, Blender's open films (Sintel, Big Buck Bunny, Tears of Steel), never what Home
    happens to show (it changed every visit) */
@@ -551,10 +627,12 @@ static float main_list(float y) {
       y += head(y, T("Screens")); grp(y, 2);
       nav_row(y, "st_look", TINT_PURPLE, T("Appearance"), T("Accent colour"), P_LOOK); y += RH;
       { const char *cur = store_get("uiLang", "auto"); nav_row(y, "st_lang", TINT_TEAL, T("Language"), !strcmp(cur, "auto") ? T("Auto") : i18n_lang_name(cur), P_LANG); } y = grp_end();
-      int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; y += head(y, T("Account and system")); grp(y, 3);
+      int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; y += head(y, T("Account and system")); grp(y, 4);
       { char n[16]; snprintf(n, sizeof n, "%d", sb_addon_on_count()); nav_row(y, "st_addon", TINT_PINK, T("Addons"), T1("{n} on", "n", n), P_ADDONS); y += RH; }
-      { int ts = scrobble_state(); nav_row(y, "trakt", RGB(0x64, 0x38, 0xd0), "Trakt", ts == TRAKT_LINKED ? (scrobble_user()[0] ? scrobble_user() : T("Connected")) : NULL, P_TRAKT); y += RH; }
-      { const char *av = update_avail(); nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates, logs and support"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
+      { int ts = scrobble_state(); rowSubOk = 1; nav_row(y, "trakt", RGB(0x64, 0x38, 0xd0), "Trakt", ts == TRAKT_LINKED ? (scrobble_user()[0] ? scrobble_user() : T("Connected")) : trakt_has_key() ? T("Ready to connect") : T("Add Trakt Client ID to connect"), P_TRAKT); y += RH; }
+      { const char *ksub = (tmdb_has_key() && trakt_has_key()) ? T("TMDB & Trakt configured") : tmdb_has_key() ? T("TMDB active · Add Trakt ID") : trakt_has_key() ? T("Trakt active · Add TMDB key") : T("Add TMDB key & Trakt Client ID");
+        rowSubOk = 1; nav_row(y, "st_link", TINT_ORANGE, T("API Keys"), ksub, P_KEYS); y += RH; }
+      { const char *av = update_avail(); rowSubOk = 1; nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates, logs and support"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
       y = grp_end();
       { y += head(y, T("Support the project")); grp(y, 1 + sup + gh); /* under About, on the first page, with its own heading */
         act_row(y, "discord", RGB(0x58, 0x65, 0xf2), T("Join our Discord"), NULL, url_act, 2); y += RH;
@@ -567,8 +645,7 @@ static float main_list(float y) {
         icon_draw(in ? "st_out" : "ph_chev", bx - 20, by - 20, 40, in ? RGB(0xf0, 0x7a, 0x7a) : WHITE_A(240)); hit_act(bx - 44, by - 44, 88, 88, logout_act, 0, 0); y = grp_end(); }
   return y; }
 /* the first page as a picture under a sub-page being swiped away (nothing in it takes the finger) */
-static int page_parent(int p) { return p == P_SUBS || p == P_AUDIO ? P_PLAY : p == P_ROWS ? P_LOOK : P_MAIN; } /* Subtitles and Audio live inside Playback */
-static void s_list(void) { float y = INS_T + 150 - S.v[P_MAIN].pos; nsw = nch = 0; phone_col_push(1100); main_list(y); phone_col_pop(); s_head(T("Settings"), S.v[P_MAIN].pos); } /* (in its column, as when shown: no jump as it lands) */
+static void s_list(void) { float y = INS_T + 150 - S.v[P_MAIN].pos; nsw = nch = 0; phone_col_push(1100); main_list(y); phone_col_pop(); s_head(P_MAIN, T("Settings"), S.v[P_MAIN].pos); } /* (in its column, as when shown: no jump as it lands) */
 /* a page's own rows (the list, Playback, Subtitles...): drawn where it is, or under the one swiped back from */
 /* Trakt: connected once with its device code (the code shown big, Trakt's page opened with it copied), then a switch
    for what you watch and a way out */
@@ -580,7 +657,19 @@ static int sbGo; /* (defined with the swipe back below) */
 static void tk_off(int a, int b) { (void)a; (void)b; if (tkLinking) { scrobble_link_cancel(); tkLinking = 0; sbGo = 1; return; } /* (cancelled: back to Settings, as it came) */ scrobble_unlink(); board_invalidate(); toast(T("Trakt is disconnected"), 2000, NULL); }
 static float trakt_page(float y) { int st = scrobble_state();
   if (tkLinking == 2) { int r = scrobble_link_poll(); if (r == 1) { tkLinking = 0; traktrows_forget(); tw_forget(); board_invalidate(); pplat_haptic_k(HK_POP, 1); } /* (connected: Trakt's rows on Home, never another account's kept copy first) */ else if (r < 0) { tkLinking = 0; toast(scrobble_link_error(), 3000, NULL); } }
-  if (!trakt_client_id()[0]) { grp(y, 1); act_row(y, "trakt", RGB(0x64, 0x38, 0xd0), T("Connect Trakt"), NULL, NULL, 0); return grp_end(); }
+  if (!trakt_client_id()[0]) {
+#ifdef SB_MACOS
+    const char *hl = T("Create a free Trakt app to get a Client ID, copy it to your clipboard, then paste below to connect.");
+    int nl = text_draw_wrapped(hl, PAD + 12, y, SB_W - 2 * PAD - 24, 3, F_SMALL, 500, TXT3, 0, ALIGN_START, 30);
+    y += nl * 30 + 18;
+    grp(y, 2);
+    rowSubOk = 1; act_row(y, "trakt", RGB(0x64, 0x38, 0xd0), T("Paste Trakt Client ID & Connect"), T("Reads Client ID from clipboard and starts sign-in"), trakt_paste_connect_act, 0); y += RH;
+    rowSubOk = 1; act_row(y, "ph_ext", TINT_BLUE, T("Create a free Trakt app"), T("Opens trakt.tv/oauth/applications/new"), trakt_url_act, 0);
+    return grp_end();
+#else
+    grp(y, 1); act_row(y, "trakt", RGB(0x64, 0x38, 0xd0), T("Connect Trakt"), NULL, NULL, 0); return grp_end();
+#endif
+  }
   if (tkLinking) { /* the code, big, and Trakt's page with it */
     float h = 300; grp_h(y, h); const char *code = tkLinking == 2 ? scrobble_link_code() : "";
     if (code[0]) text_draw(code, SB_W / 2, y + 60, F_H1 + 16, 900, TXT, 4, 0, ALIGN_CENTER); else spinner(SB_W / 2, y + 90, 18);
@@ -591,7 +680,25 @@ static float trakt_page(float y) { int st = scrobble_state();
     sw_row(y, T("Watched marks from Trakt"), NULL, "traktMarks", 1); y += RH; sw_row(y, T("Continue Watching from Trakt"), NULL, "traktCw", 1); y += RH;
     if (rows) { sw_row(y, T("Trakt rows on Home"), NULL, "traktRows", 1); y += RH; }
     act_row(y, NULL, 0, T("Disconnect Trakt"), NULL, tk_off, 0); return grp_end(); }
-  grp(y, 1); act_row(y, "trakt", RGB(0x64, 0x38, 0xd0), st == TRAKT_RELINK ? T("Connect Trakt again") : T("Connect Trakt"), NULL, tk_link, 0); return grp_end(); }
+  grp(y, 1); rowSubOk = 1; act_row(y, "trakt", RGB(0x64, 0x38, 0xd0), st == TRAKT_RELINK ? T("Connect Trakt again") : T("Connect Trakt"), T("Generates a device code to link at trakt.tv/activate"), tk_link, 0); return grp_end(); }
+#ifdef SB_MACOS
+static float keys_page(float y) {
+  y += head(y, T("TMDB API Key"));
+  int tmOn = tmdb_has_key(), tmCust = tmOn && !tmdb_builtin();
+  grp(y, 2 + tmCust);
+  rowSubOk = 1; act_row(y, "st_lang", TINT_TEAL, tmOn ? T("Replace TMDB API key") : T("Paste TMDB API key from clipboard"), tmOn ? T("Active — enables For you, cast & localized titles") : T("Copy a free v3 API key or v4 token, then click here"), tmdb_paste_act, 0); y += RH;
+  rowSubOk = 1; act_row(y, "ph_ext", TINT_BLUE, T("Get a free TMDB API key"), T("Opens themoviedb.org/settings/api"), tmdb_url_act, 0); y += RH;
+  if (tmCust) { rowSubOk = 1; act_row(y, "st_out", TINT_RED, T("Remove TMDB API key"), T("Titles and descriptions go back to English"), tmdb_act, 0); }
+  y = grp_end();
+  y += head(y, T("Trakt Client ID"));
+  int trOn = trakt_has_key(), trCust = trOn && !trakt_builtin();
+  grp(y, 2 + trCust);
+  rowSubOk = 1; act_row(y, "trakt", RGB(0x64, 0x38, 0xd0), trOn ? T("Replace Trakt Client ID") : T("Paste Trakt Client ID from clipboard"), trOn ? T("Active — ready to connect your Trakt account") : T("Copy your Trakt app Client ID, then click here"), trakt_paste_act, 0); y += RH;
+  rowSubOk = 1; act_row(y, "ph_ext", TINT_BLUE, T("Create a free Trakt app"), T("Opens trakt.tv/oauth/applications/new"), trakt_url_act, 0); y += RH;
+  if (trCust) { rowSubOk = 1; act_row(y, "st_out", TINT_RED, T("Remove Trakt Client ID"), T("Disconnects Trakt if linked"), trakt_clear_act, 0); }
+  return grp_end();
+}
+#endif
 static float page_body(int pg, float y, const char **titleOut) { const char *title = *titleOut;
   switch (pg) {
     case P_MAIN: y = main_list(y);
@@ -653,6 +760,9 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
     case P_AUDIO: title = T("Audio"); break; /* (gone: its one row is in Playback) */
     case P_PROF: title = T("Profiles"); y = prof_page(y); break;
     case P_ROWS: title = T("Arrange rows"); y = rows_page(y); break;
+#ifdef SB_MACOS
+    case P_KEYS: title = T("API Keys"); y = keys_page(y); break;
+#endif
     case P_LOOK: title = T("Appearance"); y = look_preview(y); grp(y, 1); nav_row(y, NULL, 0, T("Arrange rows"), NULL, P_ROWS); y = grp_end(); grp(y, 2);
       ch_row(y, T("Accent colour"), NULL, "accent", ACCENTS, N(ACCENTS), "logo"); y += RH;
       ch_row(y, T("Spoilers"), NULL, "spoilers", SPOILO, N(SPOILO), "off"); y = grp_end();
@@ -694,11 +804,11 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       if (keyRow) { grp(y, 1 + (tmdb_has_key() ? 1 : 0)); }
       if (keyRow) { int on = tmdb_has_key();
 #ifdef SB_MACOS
-        act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Paste a free TMDB API key from clipboard (enables For you & translations)"), on ? NULL : tmdb_paste_act, 0); y += RH;
+        rowSubOk = 1; act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Paste a free TMDB API key from clipboard (or set in Settings > API Keys)"), on ? NULL : tmdb_paste_act, 0); y += RH;
 #else
         act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Only in English. Add a free TMDB key in Settings on the TV"), NULL, 0); y += RH;
 #endif
-        if (on) { act_row(y, NULL, 0, T("Remove the TMDB key"), T("Titles and descriptions go back to English"), tmdb_act, 0); y += RH; } }
+        if (on) { rowSubOk = 1; act_row(y, NULL, 0, T("Remove the TMDB key"), T("Titles and descriptions go back to English"), tmdb_act, 0); y += RH; } }
       if (keyRow) y = gTop + gH + 30; break; }
     case P_ADDONS: { title = T("Addons"); cJSON *list = sb_addons(); int n = cJSON_GetArraySize(list), i = 0; const cJSON *ad;
       grp(y, 2); act_row(y, "st_add", TINT_GREEN, T("Add an addon"), T("From its link"), add_act, 0); y += RH; act_row(y, "st_addon", TINT_PINK, S.syncing ? T("Syncing…") : T("Sync addons now"), T("Fetch your addon list from your account"), sync_act, 0); y = grp_end();
@@ -712,8 +822,8 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       { float cx = SB_W / 2; gfx_rrect_v(cx - 56, y, 112, 112, 56, RGB(0x6a, 0x45, 0xe0), RGB(0x2f, 0x1a, 0x9e)); icon_draw("o_play", cx - 40, y + 14, 84, WHITE_A(255));
         text_draw("Stremio Origin", cx, y + 132, F_H2, 800, TXT, -0.3f, 0, ALIGN_CENTER); text_draw(T1("Version {v}", "v", update_current()), cx, y + 180, F_SMALL, 600, TXT3, 0, 0, ALIGN_CENTER); y += 240; }
       int cr = crashrep_available(), nr = 2 + (av ? 1 : 0) + (update_note_count() || 1 ? 1 : 0) + cr; grp(y, nr);
-      if (av) { act_row(y, "st_update", TINT_GREEN, st == UPD_INSTALLING ? T1("Installing version {v}…", "v", av) : T1("Install version {v}", "v", av), update_msg()[0] ? update_msg() : T("Downloads, checks and installs it; the app opens again by itself"), install_act, 0); y += RH; }
-      act_row(y, "st_update", TINT_BLUE, T("Check for updates"), st == UPD_CHECKING ? T("Checking for updates…") : st == UPD_ERROR ? T("Could not check for updates") : av ? T1("Version {v} is available", "v", av) : st == UPD_NONE ? T("You have the latest version") : "", check_act, 0); y += RH;
+      if (av) { rowSubOk = 1; act_row(y, "st_update", TINT_GREEN, st == UPD_INSTALLING ? T1("Installing version {v}…", "v", av) : T1("Install version {v}", "v", av), update_msg()[0] ? update_msg() : T("Downloads and opens Terminal to update & relaunch"), install_act, 0); y += RH; }
+      rowSubOk = 1; act_row(y, "st_update", TINT_BLUE, T("Check for updates"), st == UPD_CHECKING ? T("Checking for updates…") : st == UPD_ERROR ? T("Could not check for updates") : av ? T1("Version {v} is available", "v", av) : st == UPD_NONE ? T("You have the latest version") : "", check_act, 0); y += RH;
       act_row(y, "st_new", TINT_PURPLE, T("What\xe2\x80\x99s new"), T1("Version {v}", "v", update_current()), news_act, 0); y += RH;
       act_row(y, "st_logs", TINT_GREY, T("Share logs"), S.code[0] ? T1("Code {c}: give it with what happened", "c", S.code) : T("Share the code and describe the issue"), logs_act, 0); if (cr) { y += RH; sw_row(y, T("Send crash and device reports"), NULL, "crashReports", 1); } y = grp_end(); /* (a build that can send them: only after a crash, sealed, kept 30 days) */
       { /* the fine print, in short points: what it is, what it is not, TMDB's credit (their logo and their words) */
@@ -726,6 +836,7 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       break; }
   }  *titleOut = title; return y; }
 static Scroll sb; static int sbWas, sbGo, sbLanded; static float sbX; /* sb: a swipe back on a sub-page (its pos goes negative as the finger moves right); Back runs the same slide */
+static void crumb_act(int p, int b) { (void)b; S.page = p; sbGo = 0; sbX = 0; sb.pos = 0; }
 static void s_draw(void) {
   nsw = nch = 0; Scroll *v = &S.v[S.page]; ph_drag(0, 0, SB_W, SB_H - INS_B - BAR_H, v, 1); scroll_tick(v);
   /* a sub-page comes in from the right, the list goes back to the left */
@@ -737,19 +848,19 @@ static void s_draw(void) {
   int under = sbX > 1 && S.page != P_MAIN; /* the list under the page being swiped away */ sbKNow = direct && S.page != P_MAIN ? sbX / SB_W : 0;
   static int lastPage = -1, dir = 1; static Tween pa; if (lastPage != S.page) { if (sbLanded) { sbLanded = 0; lastPage = S.page; tween_set(&pa, 1); } else { dir = S.page > lastPage ? 1 : -1; if (lastPage >= 0) { tween_set(&pa, 0); tween_to(&pa, 1, 0.32f, EASE_WEB); } else tween_set(&pa, 1); lastPage = S.page; } } tween_tick(&pa, phDt);
   if (under) { int was = S.page, hn = hit_count(); S.page = P_MAIN; extern int phGhost, phGhostGlass; if (!direct) { ph_glass_grab(); phGhostGlass = 1; } /* (the list's own glass: the page and its glows, grabbed before the list: it looks as it will once there) */ phGhost = 1; gfx_offset_push(-(SB_W - sbX) / SB_W * 0.25f * fminf(SB_W, 1100), 0); /* (a quarter of what it shows: on a tablet its column stays in view) */
-    if (direct) { extern Screen phDl; Scr sv = SCR; SCR = dscId; gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); dsc()->draw(); SCR = sv; } else if (page_parent(was) != P_MAIN) { int pp = page_parent(was); S.page = pp; nsw = nch = 0; const char *tt = T("Settings"); float yy = INS_T + 150 - S.v[pp].pos; phone_col_push(1100); page_body(pp, yy, &tt); phone_col_pop(); s_head(tt, S.v[pp].pos); } else s_list(); /* under it: its parent page (Playback under Subtitles and Audio) */ /* under it: the page it was opened from (Downloads), else the list */
+    if (direct) { extern Screen phDl; Scr sv = SCR; SCR = dscId; gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); dsc()->draw(); SCR = sv; } else if (page_parent(was) != P_MAIN) { int pp = page_parent(was); S.page = pp; nsw = nch = 0; const char *tt = page_name(pp); float yy = INS_T + 168 - S.v[pp].pos; phone_col_push(1100); page_body(pp, yy, &tt); phone_col_pop(); s_head(pp, tt, S.v[pp].pos); } else s_list(); /* under it: its parent page (Playback under Subtitles and Audio) */ /* under it: the page it was opened from (Downloads), else the list */
     gfx_offset_pop(); phGhost = 0; phGhostGlass = 0; S.page = was; hit_trim(hn);
     gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(40 * (1 - sbX / SB_W)))); /* (a light shade only: no brightness jump as it lands) */ gfx_rect(sbX, 0, SB_W, SB_H, PAGE | 0xff000000u); { void app_ambient_at(float dx); gfx_clip_push(sbX, 0, SB_W, SB_H); app_ambient_at(sbX); gfx_clip_pop(); } gfx_offset_push(sbX, 0); } /* the page being swiped away keeps its glows (they go with it) */
   gfx_offset_push(dir * 90 * (1 - pa.v), 0); gfx_opacity_push(0.2f + 0.8f * pa.v);
   { static int slid; int slide = under || pa.v < 0.999f || sbX > 0.5f; float app_ambient_k(void); float ak = app_ambient_k(); ph_glass_grab_page(slide || slid || (ak > 0.001f && ak < 0.999f)); slid = slide; } /* (and while its glows fade in, coming from Home: the cards follow the fade, never brighten in steps) */ /* (the frame after a slide grabbed fresh too: the copy made during it held the list under the page, white cards for 0.25 s) */ /* (the page under the cards, for their glass: kept while it is only the page's glows, fresh while a page slides) */
-  float y = INS_T + 150 - v->pos; const char *title = T("Settings");
+  float y = INS_T + (S.page == P_MAIN ? 150 : 168) - v->pos; const char *title = page_name(S.page);
   subPrevOn = 0; phone_col_push(1100); y = page_body(S.page, y, &title);
   if (subPrevOn) { float ph = (SB_W - 2 * PAD) * 9 / 16, pin = INS_T + 96; sub_preview_draw(ph < SB_H * 0.42f && subPrevY < pin ? pin : subPrevY); } /* (Subtitles: its preview pinned under the bar while the rows under it scroll, where it is short enough to) */
   phone_col_pop(); /* (sideways, a tablet: a readable width, in the middle) */
 
   gfx_opacity_pop(); gfx_offset_pop();
   v->max = y + v->pos - (SB_H - INS_B - BAR_H) + 30; rowY = y;
-  s_head(title, v->pos);
+  s_head(S.page, title, v->pos);
   if (under) gfx_offset_pop();
 }
 static void ar_done_go(void) { direct = 1; dscP = &phHome; dscId = SCR_HOME; if (!sb.drag) sbGo = 1; } /* (as a swipe back, to Home under it) */

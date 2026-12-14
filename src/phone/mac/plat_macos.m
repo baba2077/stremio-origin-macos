@@ -5,6 +5,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <UserNotifications/UserNotifications.h>
 #import <Network/Network.h>
+#import <CommonCrypto/CommonDigest.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 #include <mach/mach.h>
@@ -908,3 +909,218 @@ int pplat_ext_film(char *name, int cap, int controlsUp) { (void)controlsUp; if (
 int pplat_film_window_can(void) { return 0; }
 void pplat_film_window_open(const char *title) { (void)title; }
 void pplat_app_ended(void) { macos_sleep_prevent(0); macos_now_playing(NULL, NULL, 0, 0, 0); }
+
+/* ---- Self-updating installer for GitHub Releases (.zip / .dmg via Terminal) ---- */
+static pthread_mutex_t gUpdMu = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+  int running, done, pct;
+  char url[600], ver[64], sha[72], status[128], err[160];
+} gUpd;
+
+static int sha256_file(NSString *path, char hexOut[65]) {
+  NSInputStream *in = [NSInputStream inputStreamWithFileAtPath:path];
+  if (!in) return 0;
+  [in open];
+  CC_SHA256_CTX ctx;
+  CC_SHA256_Init(&ctx);
+  uint8_t buf[32768];
+  NSInteger n;
+  while ((n = [in read:buf maxLength:sizeof buf]) > 0) {
+    CC_SHA256_Update(&ctx, buf, (CC_LONG)n);
+  }
+  [in close];
+  if (n < 0) return 0;
+  uint8_t dig[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256_Final(dig, &ctx);
+  for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) snprintf(hexOut + i * 2, 3, "%02x", dig[i]);
+  hexOut[64] = 0;
+  return 1;
+}
+
+static void upd_set_status(const char *s, int pct, int done, const char *err) {
+  pthread_mutex_lock(&gUpdMu);
+  if (s) snprintf(gUpd.status, sizeof gUpd.status, "%s", s);
+  gUpd.pct = pct;
+  if (done) gUpd.done = done;
+  if (err) snprintf(gUpd.err, sizeof gUpd.err, "%s", err);
+  if (done) gUpd.running = 0;
+  pthread_mutex_unlock(&gUpdMu);
+}
+
+static void *upd_thread(void *arg) {
+  (void)arg;
+  @autoreleasepool {
+    char urlStr[600], verStr[64], shaStr[72];
+    pthread_mutex_lock(&gUpdMu);
+    snprintf(urlStr, sizeof urlStr, "%s", gUpd.url);
+    snprintf(verStr, sizeof verStr, "%s", gUpd.ver);
+    snprintf(shaStr, sizeof shaStr, "%s", gUpd.sha);
+    pthread_mutex_unlock(&gUpdMu);
+
+    NSURL *url = [NSURL URLWithString:@(urlStr)];
+    if (!url) { upd_set_status("", -1, -1, "Invalid release URL"); return NULL; }
+
+    NSArray<NSString *> *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    NSString *cacheDir = [(caches.firstObject ?: NSTemporaryDirectory()) stringByAppendingPathComponent:@"StremioOrigin/Update"];
+    [NSFileManager.defaultManager createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    BOOL isZip = [[url.path lowercaseString] hasSuffix:@".zip"];
+    NSString *ext = isZip ? @"zip" : @"dmg";
+    NSString *pkgPath = [cacheDir stringByAppendingPathComponent:[NSString stringWithFormat:@"Stremio-Origin-%s.%@", verStr, ext]];
+    [NSFileManager.defaultManager removeItemAtPath:pkgPath error:nil];
+
+    __block NSURL *tmpLoc = nil;
+    __block NSError *dlErr = nil;
+    __block NSInteger statusCode = 0;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+
+    NSURLSession *sess = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+    NSURLSessionDownloadTask *task = [sess downloadTaskWithURL:url completionHandler:^(NSURL *loc, NSURLResponse *resp, NSError *err) {
+      if ([resp isKindOfClass:[NSHTTPURLResponse class]]) statusCode = ((NSHTTPURLResponse *)resp).statusCode;
+      if (loc && !err) {
+        NSError *mvErr = nil;
+        [NSFileManager.defaultManager moveItemAtURL:loc toURL:[NSURL fileURLWithPath:pkgPath] error:&mvErr];
+        if (!mvErr) tmpLoc = [NSURL fileURLWithPath:pkgPath];
+        else dlErr = mvErr;
+      } else {
+        dlErr = err;
+      }
+      dispatch_semaphore_signal(sem);
+    }];
+    [task resume];
+
+    while (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC)) != 0) {
+      int64_t got = task.countOfBytesReceived, tot = task.countOfBytesExpectedToReceive;
+      int pct = tot > 0 ? (int)((got * 100) / tot) : -1;
+      if (pct > 100) pct = 100;
+      upd_set_status("Downloading…", pct, 0, NULL);
+    }
+    [sess finishTasksAndInvalidate];
+
+    if (!tmpLoc || (statusCode && statusCode >= 400)) {
+      upd_set_status("", -1, -1, dlErr ? dlErr.localizedDescription.UTF8String : "Download failed");
+      return NULL;
+    }
+
+    if (strlen(shaStr) == 64) {
+      upd_set_status("Verifying checksum…", -1, 0, NULL);
+      char gotSha[65] = "";
+      if (!sha256_file(pkgPath, gotSha) || strcasecmp(gotSha, shaStr) != 0) {
+        [NSFileManager.defaultManager removeItemAtPath:pkgPath error:nil];
+        upd_set_status("", -1, -1, "Checksum mismatch");
+        return NULL;
+      }
+    }
+
+    NSString *targetApp = @"/Applications/Stremio Origin.app";
+    NSString *bundlePath = NSBundle.mainBundle.bundlePath;
+    if (bundlePath && [[bundlePath pathExtension] isEqualToString:@"app"]) targetApp = bundlePath;
+    NSString *cmdPath = [cacheDir stringByAppendingPathComponent:@"install-update.command"];
+    pid_t pid = getpid();
+
+    NSString *sq = [NSString stringWithFormat:
+      @"#!/bin/bash\n"
+      @"set -euo pipefail\n"
+      @"PKG='%@'\n"
+      @"TARGET='%@'\n"
+      @"APP_PID=%d\n"
+      @"STAGE=$(mktemp -d /tmp/stremio-origin-upd.XXXXXX)\n"
+      @"MNT=''\n"
+      @"cleanup() {\n"
+      @"  if [ -n \"$MNT\" ]; then hdiutil detach \"$MNT\" -quiet 2>/dev/null || true; fi\n"
+      @"  rm -rf \"$STAGE\" 2>/dev/null || true\n"
+      @"}\n"
+      @"trap cleanup EXIT\n"
+      @"echo ''\n"
+      @"echo '=== Updating Stremio Origin to v%s ==='\n"
+      @"echo 'Staging new app bundle...'\n"
+      @"if [[ \"$PKG\" == *.zip ]]; then\n"
+      @"  ditto -xk \"$PKG\" \"$STAGE\"\n"
+      @"else\n"
+      @"  MNT=\"$STAGE/mnt\"\n"
+      @"  mkdir -p \"$MNT\"\n"
+      @"  hdiutil attach -nobrowse -readonly -mountpoint \"$MNT\" \"$PKG\" >/dev/null\n"
+      @"  cp -R \"$MNT/Stremio Origin.app\" \"$STAGE/Stremio Origin.app\"\n"
+      @"fi\n"
+      @"NEW_APP=$(find \"$STAGE\" -maxdepth 2 -name 'Stremio Origin.app' -print -quit)\n"
+      @"if [ -z \"$NEW_APP\" ]; then\n"
+      @"  echo 'Error: Stremio Origin.app not found in update archive.'\n"
+      @"  exit 1\n"
+      @"fi\n"
+      @"echo 'Closing running Stremio Origin...'\n"
+      @"kill \"$APP_PID\" 2>/dev/null || true\n"
+      @"for _ in $(seq 1 25); do\n"
+      @"  kill -0 \"$APP_PID\" 2>/dev/null || break\n"
+      @"  sleep 0.2\n"
+      @"done\n"
+      @"DEST_DIR=$(dirname \"$TARGET\")\n"
+      @"echo \"Installing to: $TARGET\"\n"
+      @"if [ -w \"$DEST_DIR\" ] && { [ ! -e \"$TARGET\" ] || [ -w \"$TARGET\" ]; }; then\n"
+      @"  rm -rf \"$TARGET\"\n"
+      @"  ditto \"$NEW_APP\" \"$TARGET\"\n"
+      @"  xattr -cr \"$TARGET\" 2>/dev/null || true\n"
+      @"else\n"
+      @"  echo 'Administrator password required to replace the app bundle:'\n"
+      @"  sudo rm -rf \"$TARGET\"\n"
+      @"  sudo ditto \"$NEW_APP\" \"$TARGET\"\n"
+      @"  sudo xattr -cr \"$TARGET\" 2>/dev/null || true\n"
+      @"fi\n"
+      @"rm -f \"$PKG\" 2>/dev/null || true\n"
+      @"echo 'Relaunching Stremio Origin...'\n"
+      @"open -n \"$TARGET\"\n"
+      @"echo 'Update complete! You can close this Terminal window.'\n",
+      [pkgPath stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"],
+      [targetApp stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"],
+      (int)pid,
+      verStr];
+
+    NSError *wErr = nil;
+    if (![sq writeToFile:cmdPath atomically:YES encoding:NSUTF8StringEncoding error:&wErr]) {
+      upd_set_status("", -1, -1, wErr ? wErr.localizedDescription.UTF8String : "Could not write installer script");
+      return NULL;
+    }
+    chmod(cmdPath.fileSystemRepresentation, 0755);
+
+    upd_set_status("Opening Terminal to finish update…", -1, 1, NULL);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSTask *t = [NSTask new];
+      t.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
+      t.arguments = @[ @"-a", @"Terminal", cmdPath ];
+      [t launchAndReturnError:nil];
+    });
+    return NULL;
+  }
+}
+
+int macos_update_install(const char *url, const char *ver, const char *sha) {
+  if (!url || !*url || !ver || !*ver) return 0;
+  pthread_mutex_lock(&gUpdMu);
+  if (gUpd.running) { pthread_mutex_unlock(&gUpdMu); return 1; }
+  memset(&gUpd, 0, sizeof gUpd);
+  gUpd.running = 1;
+  gUpd.pct = -1;
+  snprintf(gUpd.url, sizeof gUpd.url, "%s", url);
+  snprintf(gUpd.ver, sizeof gUpd.ver, "%s", ver);
+  if (sha) snprintf(gUpd.sha, sizeof gUpd.sha, "%s", sha);
+  snprintf(gUpd.status, sizeof gUpd.status, "Downloading…");
+  pthread_mutex_unlock(&gUpdMu);
+  pthread_t th;
+  if (pthread_create(&th, NULL, upd_thread, NULL) != 0) {
+    pthread_mutex_lock(&gUpdMu); gUpd.running = 0; pthread_mutex_unlock(&gUpdMu);
+    return 0;
+  }
+  pthread_detach(th);
+  return 1;
+}
+
+int macos_update_poll(char *status, size_t cap, int *pct, int *done, char *err, size_t ecap) {
+  pthread_mutex_lock(&gUpdMu);
+  int active = gUpd.running || gUpd.done != 0;
+  if (status && cap) snprintf(status, cap, "%s", gUpd.status);
+  if (pct) *pct = gUpd.pct;
+  if (done) *done = gUpd.done;
+  if (err && ecap) snprintf(err, ecap, "%s", gUpd.err);
+  if (gUpd.done != 0) gUpd.done = 0;
+  pthread_mutex_unlock(&gUpdMu);
+  return active;
+}

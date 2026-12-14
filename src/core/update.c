@@ -36,11 +36,15 @@
 #ifndef SB_PKG_PREFIX
 #define SB_PKG_PREFIX SB_APP_ID "_" /* a release file's name before its version (tools/build.sh may set another per target) */
 #endif
+#ifdef SB_MACOS
+#define UPD_GH "https://api.github.com/repos/baba2077/stremio-origin-macos/releases?per_page=8"
+#else
 #define UPD_GH "https://api.github.com/repos/stremio-origin/" SB_REPO "/releases?per_page=8"
+#endif
 #define UPD_MAN "https://stremio-origin.github.io/" SB_REPO "/api/apps/" SB_APP_ID "/manifest.json"
-typedef struct { char ver[24], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
+typedef struct { char ver[32], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {
-  char cur[24], appinfo[1200]; int read; Rel avail; int has, state; char msg[240]; unsigned serial;
+  char cur[32], appinfo[1200]; int read; Rel avail; int has, state; char msg[240]; unsigned serial;
   int pill, pf; double hideAt, openAt; Tween pa, slide, dot; unsigned long job; int started;
   SGlass glass; unsigned shown, glassFor; double shownAt, goAt; /* the capsule's frosted glass, baked once each time it comes out */
   int kind; struct { char lb[128], badge[48]; void (*ok)(void); int pend; } n; /* kind 1: the other notice's capsule */
@@ -60,6 +64,9 @@ static void read_current(void) {
     if (cJSON_IsString(v) && v->valuestring) { snprintf(U.cur, sizeof U.cur, "%s", v->valuestring); snprintf(U.appinfo, sizeof U.appinfo, "%s", p); }
     cJSON_Delete(j);
   }
+#ifdef SB_VERSION
+  if (!U.cur[0]) snprintf(U.cur, sizeof U.cur, "%s", SB_VERSION);
+#endif
   { char w[1200], sh[1200]; snprintf(w, sizeof w, "%s/relaunch.wait", plat_data_dir()); snprintf(sh, sizeof sh, "%s/relaunch.sh", plat_data_dir()); if (access(w, F_OK)) unlink(sh); } /* the script that opened the app again after its update: done once it stops waiting */
   /* a remembered update that is now installed (or older) is forgotten */
   const char *uv = store_get("updVer", "");
@@ -73,10 +80,21 @@ int update_state(void) { return U.state; }
 const char *update_msg(void) { return U.msg; }
 unsigned update_serial(void) { return U.serial; }
 
+static long ver_macos_rev(const char *s) {
+  if (!s) return 0;
+  const char *m = strstr(s, "-macos.");
+  if (m) return strtol(m + 7, NULL, 10);
+  const char *p = s;
+  for (int i = 0; i < 3; i++) { p = strchr(p, '.'); if (!p) return 0; p++; }
+  return strtol(p, NULL, 10);
+}
 static int ver_cmp(const char *a, const char *b) {
-  for (int i = 0; i < 3; i++) { long x = a ? strtol(a, NULL, 10) : 0, y = b ? strtol(b, NULL, 10) : 0;
+  const char *pa = a, *pb = b;
+  for (int i = 0; i < 3; i++) { long x = pa ? strtol(pa, NULL, 10) : 0, y = pb ? strtol(pb, NULL, 10) : 0;
     if (x != y) return x > y ? 1 : -1;
-    a = a ? strchr(a, '.') : NULL; if (a) a++; b = b ? strchr(b, '.') : NULL; if (b) b++; }
+    pa = pa ? strchr(pa, '.') : NULL; if (pa) pa++; pb = pb ? strchr(pb, '.') : NULL; if (pb) pb++; }
+  long ra = ver_macos_rev(a), rb = ver_macos_rev(b);
+  if (ra != rb) return ra > rb ? 1 : -1;
   return 0;
 }
 static int ws(const char *s) { return *s == ' ' || *s == '\t' || *s == '\v' || *s == '\f' || *s == '\r' ? 1 : !strncmp(s, "\xc2\xa0", 2) ? 2 : 0; }
@@ -152,6 +170,34 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
   cJSON *arr = cJSON_IsArray(list) ? list : NULL; reached = arr != NULL;
   cJSON_ArrayForEach(r, arr) {
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) continue;
+#ifdef SB_MACOS
+    cJSON *tn = cJSON_GetObjectItemCaseSensitive(r, "tag_name");
+    if (!cJSON_IsString(tn) || !tn->valuestring || !tn->valuestring[0]) continue;
+    const char *tv = tn->valuestring;
+    if (tv[0] == 'v' || tv[0] == 'V') tv++;
+    int vx = 0, vy = 0, vz = 0;
+    if (sscanf(tv, "%d.%d.%d", &vx, &vy, &vz) < 2) continue;
+    char ver[32]; snprintf(ver, sizeof ver, "%s", tv);
+    if (has && ver_cmp(ver, best.ver) <= 0) continue;
+    const char *zipUrl = NULL, *zipSha = NULL, *dmgUrl = NULL, *dmgSha = NULL;
+    cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(r, "assets")) {
+      cJSON *nm = cJSON_GetObjectItemCaseSensitive(a, "name"), *dg = cJSON_GetObjectItemCaseSensitive(a, "digest"), *du = cJSON_GetObjectItemCaseSensitive(a, "browser_download_url");
+      if (!cJSON_IsString(nm) || !cJSON_IsString(du)) continue;
+      const char *n = nm->valuestring; size_t nl = strlen(n);
+      const char *sha = (cJSON_IsString(dg) && !strncmp(dg->valuestring, "sha256:", 7) && is_hex64(dg->valuestring + 7)) ? dg->valuestring + 7 : NULL;
+      int isArm = strstr(n, "arm64") != NULL;
+      if (nl > 4 && !strcmp(n + nl - 4, ".zip") && (isArm || !zipUrl)) { zipUrl = du->valuestring; zipSha = sha; }
+      else if (nl > 4 && !strcmp(n + nl - 4, ".dmg") && (isArm || !dmgUrl)) { dmgUrl = du->valuestring; dmgSha = sha; }
+    }
+    const char *pickUrl = zipUrl ? zipUrl : dmgUrl;
+    const char *pickSha = zipUrl ? zipSha : dmgSha;
+    if (!pickUrl || !*pickUrl) continue;
+    memset(&best, 0, sizeof best); has = 1;
+    snprintf(best.ver, sizeof best.ver, "%s", ver);
+    snprintf(best.url, sizeof best.url, "%s", pickUrl);
+    if (pickSha) snprintf(best.sha, sizeof best.sha, "%s", pickSha);
+    cJSON *b = cJSON_GetObjectItemCaseSensitive(r, "body"); best.nnotes = notes_from(cJSON_IsString(b) ? b->valuestring : NULL, best.notes);
+#else
     cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(r, "assets")) {
       cJSON *nm = cJSON_GetObjectItemCaseSensitive(a, "name"), *dg = cJSON_GetObjectItemCaseSensitive(a, "digest"), *du = cJSON_GetObjectItemCaseSensitive(a, "browser_download_url");
       if (!cJSON_IsString(nm) || !cJSON_IsString(dg) || !cJSON_IsString(du)) continue;
@@ -164,6 +210,7 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
       memset(&best, 0, sizeof best); has = 1; snprintf(best.ver, sizeof best.ver, "%s", ver); snprintf(best.url, sizeof best.url, "%s", du->valuestring); snprintf(best.sha, sizeof best.sha, "%s", dg->valuestring + 7);
       cJSON *b = cJSON_GetObjectItemCaseSensitive(r, "body"); best.nnotes = notes_from(cJSON_IsString(b) ? b->valuestring : NULL, best.notes);
     }
+#endif
   }
   cJSON_Delete(list);
 #ifdef SB_PHONE
@@ -253,6 +300,17 @@ static void on_install(const char *payload, void *ud) {
   changed(); cJSON_Delete(j);
 }
 void update_install(void) {
+#ifdef SB_MACOS
+  if (!U.has) { update_check(1); return; }
+  if (U.state == UPD_INSTALLING) return;
+  extern int macos_update_install(const char *url, const char *ver, const char *sha);
+  U.state = UPD_INSTALLING; snprintf(U.msg, sizeof U.msg, "%s", T("Downloading…")); changed();
+  fprintf(stderr, "[update] macOS installing %s from %s\n", U.avail.ver, U.avail.url);
+  if (!macos_update_install(U.avail.url, U.avail.ver, U.avail.sha)) {
+    U.state = UPD_AVAIL; snprintf(U.msg, sizeof U.msg, "%s", T("Could not start update")); changed();
+  }
+  return;
+#endif
   if (app_now() - U.openAt < 0.9) return; /* the OK that opened this page */
   if (!U.has) { update_check(1); return; }
   if (U.state == UPD_INSTALLING) return;
@@ -351,6 +409,28 @@ void update_pill_draw(float setX) {
 
 void update_tick(float dt) {
   tween_tick(&U.pa, dt); tween_tick(&U.slide, dt); tween_tick(&U.dot, dt); sglass_tick(&U.glass, dt);
+#ifdef SB_MACOS
+  if (U.state == UPD_INSTALLING) {
+    extern int macos_update_poll(char *status, size_t cap, int *pct, int *done, char *err, size_t ecap);
+    char st[128] = "", err[160] = ""; int pct = -1, done = 0;
+    if (macos_update_poll(st, sizeof st, &pct, &done, err, sizeof err)) {
+      if (done < 0) {
+        U.state = UPD_AVAIL;
+        snprintf(U.msg, sizeof U.msg, "%s", err[0] ? err : T("The update failed"));
+        toast(U.msg, 3200, NULL);
+        changed();
+      } else if (done > 0) {
+        U.state = UPD_AVAIL;
+        snprintf(U.msg, sizeof U.msg, "%s", st[0] ? st : T("Terminal opened to finish updating"));
+        changed();
+      } else if (st[0]) {
+        if (pct >= 0) snprintf(U.msg, sizeof U.msg, "%s %d%%", st, pct);
+        else snprintf(U.msg, sizeof U.msg, "%s", st);
+        changed();
+      }
+    }
+  }
+#endif
   plat_luna_pump();
   if (U.pf && !topNav.active) { U.pf = 0; U.hideAt = app_now() + 4; } /* the highlight left the top bar */
   if (U.pill && U.hideAt && app_now() >= U.hideAt) pill_hide();

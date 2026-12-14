@@ -45,6 +45,15 @@ void trakt_init(void) {
 int trakt_builtin(void) { if (!inited) trakt_init(); return builtin[0] != 0; }
 int trakt_has_key(void) { drain(); return key[0] || builtin[0]; }
 void trakt_key_clear(void) { drain(); remove(keyPath); key[0] = 0; gen++; }
+int trakt_key_set(const char *raw) {
+  if (!inited) trakt_init();
+  if (!raw) return 0;
+  char k[80]; strip_ws(raw, k, sizeof k); if (!key_ok(k)) return 0;
+  if (!write_file(keyPath, k, strlen(k))) return 0;
+  pthread_mutex_lock(&mu); snprintf(phoneKey, sizeof phoneKey, "%s", k); phoneKeyGen++; pthread_mutex_unlock(&mu);
+  snprintf(key, sizeof key, "%s", k); drain();
+  return 1;
+}
 unsigned trakt_generation(void) { drain(); return gen; }
 const char *trakt_client_id(void) { drain(); return key[0] ? key : builtin; }
 /* Trakt's "too many requests" (429): a minute with no calls, the reviews show the other sources meanwhile */

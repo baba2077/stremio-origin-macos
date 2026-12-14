@@ -501,7 +501,8 @@ void ph_episodes_download(const Item *it, const char *preselect) { memset(&E, 0,
 void ph_leave_done(const Item *itp, int act) { Item it = *itp;
   if (act == 1) { lib_toggle(&it); toast(T("Removed from Library"), 1600, NULL); app_refresh_boards(); }
   else if (act == 3) { void board_rebuild(void); if (it.cw || it.newEp) { notify_cw_dismiss(&it); if (it.cw) tw_play_drop(it.id); /* (Trakt's pause of it: deleted there too, while tracking is on) */ } else notify_up_dismiss(&it); board_rebuild(); app_refresh_boards(); } /* (Dismiss: out of Continue Watching or Upcoming, on this phone) */
-  else if (act == 2) { const cJSON *m = sb_meta_cached(it.type, it.id); lib_toggle_watched(&it, js_arr(m, "videos")); toast(T("Marked as watched"), 1600, NULL); app_refresh_boards(); } }
+  else if (act == 2) { const cJSON *m = sb_meta_cached(it.type, it.id); lib_toggle_watched(&it, js_arr(m, "videos")); toast(T("Marked as watched"), 1600, NULL); app_refresh_boards(); }
+  else if (act == 4) { void board_rebuild(void); const cJSON *m = sb_meta_cached(it.type, it.id); lib_set_watched(&it, js_arr(m, "videos"), 1); notify_cw_dismiss(&it); tw_play_drop(it.id); toast(T("Marked as watched"), 1600, NULL); board_rebuild(); app_refresh_boards(); } }
 
 /* ---- the support card (src/screens/supportcard.c decides when): one of the phone's sheets, as Share logs: the
    words, the two links as Settings' rows (each opens its page), Maybe later, and Don't show again quietly under it ---- */
