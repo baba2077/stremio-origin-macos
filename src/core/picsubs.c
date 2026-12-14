@@ -22,18 +22,25 @@
 /* ---- the library ---- */
 static const sbd_sub_api *api; static volatile int apiKnown;
 static void load_once(void) {
+  void *h = NULL; const sbd_sub_api *(*get)(void) = NULL;
   char *base = SDL_GetBasePath(), p[1200];
 #ifdef __APPLE__
-  snprintf(p, sizeof p, "%slibsbdts.dylib", base ? base : "");
+  if (base) {
+    static const char *const rels[] = { "../MacOS/libsbdts.dylib", "../Frameworks/libsbdts.dylib", "libsbdts.dylib" };
+    for (int i = 0; i < 3 && !h; i++) { snprintf(p, sizeof p, "%s%s", base, rels[i]); h = dlopen(p, RTLD_NOW | RTLD_LOCAL); }
+  }
+  if (!h) h = dlopen("@executable_path/libsbdts.dylib", RTLD_NOW | RTLD_LOCAL);
+  SDL_free(base);
 #else
   snprintf(p, sizeof p, "%slibsbdts.so", base ? base : "");
-#endif
-  SDL_free(base); void *h = NULL; const sbd_sub_api *(*get)(void) = NULL;
+  SDL_free(base);
 #ifdef __ANDROID__
   { static const char *const L[] = { "libsbprev.so", "libsbdts.so" }; /* (the first that has the decoders: a phone's previews library may, Android TV's converter does) */
     for (int i = 0; i < 2 && !get; i++) { void *x = dlopen(L[i], RTLD_NOW | RTLD_LOCAL); if (!x) continue; get = (const sbd_sub_api *(*)(void))dlsym(x, "sbd_sub_get"); if (get) h = x; else dlclose(x); } }
 #endif
-  if (!h) h = dlopen(p, RTLD_NOW | RTLD_LOCAL); if (!h) { fprintf(stderr, "[subs] picture: no decoder library\n"); return; }
+  if (!h) h = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+#endif
+  if (!h) { fprintf(stderr, "[subs] picture: no decoder library\n"); return; }
   if (!get) get = (const sbd_sub_api *(*)(void))dlsym(h, "sbd_sub_get"); const sbd_sub_api *a = get ? get() : NULL;
   if (!a || a->api() != SBD_SUB_VERSION) { fprintf(stderr, "[subs] picture: the library has no subtitle decoders\n"); return; }
   api = a; fprintf(stderr, "[subs] picture: decoders ready (PGS, VobSub, DVB)\n"); }

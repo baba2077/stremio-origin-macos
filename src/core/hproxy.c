@@ -261,13 +261,20 @@ static const sbd_api *D; static int dTried;
 static int dts_load(void) { /* the converter library, beside the app */
   if (D) return 1; if (dTried) return 0; dTried = 1;
   char *base = SDL_GetBasePath(), p[1200];
+  void *h = NULL;
 #ifdef __APPLE__
-  snprintf(p, sizeof p, "%slibsbdts.dylib", base ? base : "");
+  if (base) {
+    static const char *const rels[] = { "../MacOS/libsbdts.dylib", "../Frameworks/libsbdts.dylib", "libsbdts.dylib" };
+    for (int i = 0; i < 3 && !h; i++) { snprintf(p, sizeof p, "%s%s", base, rels[i]); h = dlopen(p, RTLD_NOW | RTLD_LOCAL); }
+  }
+  if (!h) h = dlopen("@executable_path/libsbdts.dylib", RTLD_NOW | RTLD_LOCAL);
+  SDL_free(base);
 #else
   snprintf(p, sizeof p, "%slibsbdts.so", base ? base : "");
-#endif
   SDL_free(base);
-  void *h = dlopen(p, RTLD_NOW | RTLD_LOCAL); if (!h) { fprintf(stderr, "[dts] no converter library: %s\n", dlerror()); return 0; }
+  h = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+#endif
+  if (!h) { fprintf(stderr, "[dts] no converter library: %s\n", dlerror()); return 0; }
   const sbd_api *(*get)(void) = (const sbd_api *(*)(void))dlsym(h, "sbd_get");
   if (!get || !get() || get()->api() != SBD_API_VERSION) { fprintf(stderr, "[dts] the converter library does not match\n"); return 0; }
   D = get(); fprintf(stderr, "[dts] converter %s\n", D->version()); return 1;
@@ -278,11 +285,16 @@ int hls_conv_available(void) {
 #endif
   if (D) return 1; char *base = SDL_GetBasePath(), p[1200];
 #ifdef __APPLE__
-  snprintf(p, sizeof p, "%slibsbdts.dylib", base ? base : "");
+  int ok = 0;
+  if (base) {
+    static const char *const rels[] = { "../MacOS/libsbdts.dylib", "../Frameworks/libsbdts.dylib", "libsbdts.dylib" };
+    for (int i = 0; i < 3 && !ok; i++) { snprintf(p, sizeof p, "%s%s", base, rels[i]); if (access(p, R_OK) == 0) ok = 1; }
+  }
+  SDL_free(base); return ok;
 #else
   snprintf(p, sizeof p, "%slibsbdts.so", base ? base : "");
-#endif
   SDL_free(base); return access(p, R_OK) == 0;
+#endif
 }
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static int rss_mb(void) {

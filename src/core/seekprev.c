@@ -54,15 +54,19 @@ static void nice_to(int n) { /* this thread only: background fill on the small c
 static const sbd_prev_api *api; static volatile int apiKnown;
 static void load_once(void) {
   void *h = NULL;
-#ifdef __ANDROID__
+#ifdef __APPLE__
+  char *base = SDL_GetBasePath(), p[1200];
+  if (base) {
+    static const char *const rels[] = { "../MacOS/libsbdts.dylib", "../Frameworks/libsbdts.dylib", "libsbdts.dylib" };
+    for (int i = 0; i < 3 && !h; i++) { snprintf(p, sizeof p, "%s%s", base, rels[i]); h = dlopen(p, RTLD_NOW | RTLD_LOCAL); }
+  }
+  if (!h) h = dlopen("@executable_path/libsbdts.dylib", RTLD_NOW | RTLD_LOCAL);
+  SDL_free(base);
+#elif defined(__ANDROID__)
   h = dlopen("libsbprev.so", RTLD_NOW | RTLD_LOCAL); if (!h) h = dlopen("libsbdts.so", RTLD_NOW | RTLD_LOCAL);
 #else
   char *base = SDL_GetBasePath(), p[1200];
-#ifdef __APPLE__
-  snprintf(p, sizeof p, "%slibsbdts.dylib", base ? base : "");
-#else
   snprintf(p, sizeof p, "%slibsbdts.so", base ? base : "");
-#endif
   SDL_free(base); h = dlopen(p, RTLD_NOW | RTLD_LOCAL);
 #endif
   if (!h) return; const sbd_prev_api *(*get)(void) = (const sbd_prev_api *(*)(void))dlsym(h, "sbd_prev_get");
@@ -455,7 +459,9 @@ static Ctx *ctx_make(MkvSession *m, const char *key, int partial, int prep, doub
   for (int i = 0; i < nk; i++) { mkv_key_time(m, i, &c->kt[i]); c->kt[i] += off; } /* (off: another copy of the film, its times as the film's) */
   if (pl > 0) { c->priv = malloc(pl); if (c->priv) { memcpy(c->priv, pv, pl); c->privLen = pl; } }
   int mb = plat_mem_total_mb();
-#ifdef SB_PHONE
+#if defined(SB_MACOS)
+  c->W = 480;
+#elif defined(SB_PHONE)
   c->W = prep == 2 ? 480 : mb >= 6000 ? 320 : 256; /* (a download's: a TV's size, for when it is cast to one) */
 #else
   c->W = mb >= 1500 ? 480 : 384; /* (a TV: a picture of about a third of the screen: 256 px came out blurred, magnified 2.7x) */

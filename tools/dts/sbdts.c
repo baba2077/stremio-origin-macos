@@ -636,8 +636,16 @@ static void hdr_tables(PrevDec *d, int trc) {
 static int prev_api(void) { return SBD_PREV_VERSION; }
 static void prev_close(void *h) { PrevDec *d = h; if (!d) return; avcodec_free_context(&d->c); av_packet_free(&d->pk); av_frame_free(&d->f); free(d); }
 static void *prev_open(const char *codecId, const unsigned char *extra, int extraLen) {
-  enum AVCodecID id = !strcmp(codecId, "V_MPEG4/ISO/AVC") ? AV_CODEC_ID_H264 : !strcmp(codecId, "V_MPEGH/ISO/HEVC") ? AV_CODEC_ID_HEVC : AV_CODEC_ID_NONE;
-  if (id == AV_CODEC_ID_NONE) id = !strcmp(codecId, "h264") ? AV_CODEC_ID_H264 : !strcmp(codecId, "hevc") ? AV_CODEC_ID_HEVC : AV_CODEC_ID_NONE; /* (a platform's own names: start-code frames, another player's extractor) */
+  enum AVCodecID id = !strcmp(codecId, "V_MPEG4/ISO/AVC") ? AV_CODEC_ID_H264
+    : !strcmp(codecId, "V_MPEGH/ISO/HEVC") ? AV_CODEC_ID_HEVC
+    : !strcmp(codecId, "V_AV1") ? AV_CODEC_ID_AV1
+    : !strcmp(codecId, "V_VP9") ? AV_CODEC_ID_VP9
+    : AV_CODEC_ID_NONE;
+  if (id == AV_CODEC_ID_NONE) id = !strcmp(codecId, "h264") ? AV_CODEC_ID_H264
+    : !strcmp(codecId, "hevc") ? AV_CODEC_ID_HEVC
+    : !strcmp(codecId, "av1") ? AV_CODEC_ID_AV1
+    : !strcmp(codecId, "vp9") ? AV_CODEC_ID_VP9
+    : AV_CODEC_ID_NONE; /* (a platform's own names: start-code frames, another player's extractor) */
   const AVCodec *cd = id != AV_CODEC_ID_NONE ? avcodec_find_decoder(id) : NULL; if (!cd) return NULL;
   PrevDec *d = calloc(1, sizeof *d); if (!d) return NULL;
   d->c = avcodec_alloc_context3(cd); d->pk = av_packet_alloc(); d->f = av_frame_alloc(); if (!d->c || !d->pk || !d->f) { prev_close(d); return NULL; }

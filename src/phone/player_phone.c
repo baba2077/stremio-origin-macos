@@ -57,7 +57,7 @@ static int phit_at(float x, float y) { for (int i = nhit - 1; i >= 0; i--) { PHi
 
 #include "core/seekprev.h"
 static void prev_pic(double t, float cx, float bottom, float a); static void prev_focus(void); static int prev_strip(double t, double from, int showDelta, float a); static Tween seekK; static double seekStartAt; static double stripT = -1, stripFrom; static int stripDelta; /* (seek previews, below; when this seek began: the hint shows a moment, then goes) */
-static int on_bar(float x, float y); static float ptrBx; static double ptrAt = -9, kbLvlAt; static int kbMuted; static Tween ptrA; /* the pointer: its place on the bar, when it moved over the film; the keys' sound meter and mute */
+static int on_bar(float x, float y); static float ptrBx; static double ptrAt = -9, ptrHoverT = -1, kbLvlAt; static int kbMuted; static Tween ptrA; /* the pointer: its place on the bar, when it moved over the film; the keys' sound meter and mute */
 static Tween uiA, lockA, bubA, lvlA, jumpA, panA; static int locked, lvlKind, jumpDir, jumps, panel; static float lvl, scrubT; static double lockShownAt, jumpAt, hideAt;
 /* an iPad (any window): the player is never turned, so it lays out upright too; its panels are a side panel (sideways)
    or a card from the bottom (upright), the subtitles kept on the film (src/phone/phone.c sizes its units) */
@@ -771,9 +771,12 @@ void phone_player_draw(void) {
     if (G.mode == 4 && !lv) { stripT = t; stripFrom = 0; stripDelta = 0; }
     if (G.mode != 4 && G.mode != 1 && !lv && stripT >= 0 && seekK.v > 0.01f) prev_strip(stripT, stripFrom, stripDelta, seekK.v); /* (let go: the strip fades where it was, not gone at once) */
     int stripped = G.mode == 4 && !lv && prev_strip(t, 0, 0, seekK.v > 0.01f ? 1 : 0); /* (the picture in the middle, its neighbours either side) */
-    { float hx, hy; int hon = ph_pointer(&hx, &hy) && !G.on && !lv && d > 0 && on_bar(hx, hy) && can_seek() && !stripped; tween_to(&ptrA, hon ? 1 : 0, hon ? 0.12f : 0.2f, EASE_CSS_EASE); tween_tick(&ptrA, phDt); if (hon) ptrBx = hx; /* the pointer over the bar: the time there (and its picture, when the previews have it), a line where a click lands */
-      if (ptrA.v > 0.01f && G.mode != 4) { float px = clampf(ptrBx, x0, x1); double ht = (px - x0) / bw * d; char bt[24]; fmt(ht, bt, sizeof bt); float w2 = text_width(bt, 30, 800, 0) + 40, bx2 = clampf(px - w2 / 2, 20, SB_W - 20 - w2), top = by - 100; SpPic sp;
-        gfx_opacity_push(ptrA.v); gfx_rrect(px - 1.5f, by - 13, 3, 26, 1.5f, WHITE_A(230)); if (sp_get(ht, &sp)) prev_pic(ht, px, top - 6, ptrA.v);
+    { float hx, hy; int hon = ph_pointer(&hx, &hy) && !G.on && !lv && d > 0 && on_bar(hx, hy) && can_seek() && !stripped;
+      static int wasHon; if (hon && !wasHon) seekStartAt = app_now(); wasHon = hon;
+      tween_to(&ptrA, hon ? 1 : 0, hon ? 0.12f : 0.2f, EASE_CSS_EASE); tween_tick(&ptrA, phDt); if (hon) ptrBx = hx; /* the pointer over the bar: the time there (and its picture, when the previews have it), a line where a click lands */
+      ptrHoverT = (hon && G.mode != 4) ? (clampf(ptrBx, x0, x1) - x0) / bw * d : -1;
+      if (ptrA.v > 0.01f && G.mode != 4) { float px = clampf(ptrBx, x0, x1); double ht = (px - x0) / bw * d; char bt[24]; fmt(ht, bt, sizeof bt); float w2 = text_width(bt, 30, 800, 0) + 40, bx2 = clampf(px - w2 / 2, 20, SB_W - 20 - w2), top = by - 100;
+        gfx_opacity_push(ptrA.v); gfx_rrect(px - 1.5f, by - 13, 3, 26, 1.5f, WHITE_A(230)); if (sp_active()) prev_pic(ht, px, top - 6, ptrA.v);
         pglass(bx2, top, w2, 56, 28, BLACK_A(100), BLACK_A(190), 0, 0); gfx_ring(bx2, top, w2, 56, 28, 1.5f, WHITE_A(60)); text_draw(bt, bx2 + w2 / 2, top + 28 - text_line_height(30) / 2.0f, 30, 800, WHITE_A(250), 0, 0, ALIGN_CENTER); gfx_opacity_pop(); } }
     if (G.mode == 4 && !lv && !stripped) { char bt[24]; fmt(t, bt, sizeof bt); float w = text_width(bt, 34, 800, 0) + 44, bx = clampf(x0 + bw * pd - w / 2, 20, SB_W - 20 - w); pglass(bx, by - 112, w, 64, 32, BLACK_A(100), BLACK_A(190), 0, 0); gfx_ring(bx, by - 112, w, 64, 32, 1.5f, WHITE_A(60)); text_draw(bt, bx + w / 2, by - 80 - text_line_height(34) / 2.0f, 34, 800, WHITE_A(250), 0, 0, ALIGN_CENTER); }
     /* the pills */
@@ -921,8 +924,12 @@ static int prev_strip(double t, double from, int showDelta, float a) {
       gfx_ring(rx, ry - r, 2 * r, 2 * r, r, 3, WHITE_A(45)); int seg = 48; for (int q = 0; q < seg * pc / 100; q++) { float an = -1.5708f + 6.2832f * q / seg; gfx_circle(rx + r + cosf(an) * (r - 1.5f), ry + sinf(an) * (r - 1.5f), 1.8f, ACC2 | 0xff000000u); }
       text_draw(n, rx + 2 * r + 12, ry - text_line_height(28) / 2.0f, 28, 700, WHITE_A(235), 0, 0, ALIGN_LEFT); gfx_opacity_pop(); } }
   gfx_opacity_pop(); return 1; }
-static void prev_focus(void) { static double last = -9; static int lastMode; int on = G.mode == 4 || G.mode == 1; double f = on ? scrubT : -1; /* (told only as it moves: the threads woken a few times a second, not every frame) */
-  if (on != (lastMode != 0) || (on && fabs(f - last) > 0.4) || (on && G.mode != lastMode)) { sp_focus(f, G.mode == 1); last = f; lastMode = on ? G.mode : 0; } }
+static void prev_focus(void) {
+  static double last = -9; static int lastMode;
+  int mode = (G.mode == 4 || G.mode == 1) ? G.mode : (ptrHoverT >= 0 ? 99 : 0);
+  int on = mode != 0;
+  double f = (G.mode == 4 || G.mode == 1) ? scrubT : (ptrHoverT >= 0 ? ptrHoverT : -1); /* (told only as it moves: the threads woken a few times a second, not every frame) */
+  if (on != (lastMode != 0) || (on && fabs(f - last) > 0.4) || (on && mode != lastMode)) { sp_focus(f, mode == 1); last = f; lastMode = mode; } }
 static int can_seek(void) { extern int player_failed(void); return player_live() && !player_failed(); } /* a seek only once the film is up: never while its loading card shows */
 static void seek_here(double t) { if (!can_seek()) return; hold_for_seek(); player_seek_to(t); seekAt = app_now(); heldT = t; heldUntil = app_now() + 5; }
 static void pinch_set(const char *m) { extern void player_set_aspect(const char *m); if (!*m) return; int changed = strcmp(m, player_aspect()) != 0; player_set_aspect(m); { void video_size_mode(const char *mode); video_size_mode(m); }
@@ -1040,7 +1047,7 @@ float phone_player_close_geo(float *tx, float *ty, float *sc, float *r) { *tx = 
 int phone_player_leaving(void) { return cMode >= 3; } /* (let go far enough: on its way out) */
 int phone_player_close_dir(void) { return cDir; }
 int phone_player_closing(void) { extern int player_from_preview(void); return cF > 0.0005f && player_from_preview(); } /* (the player fades to nothing: no page drawn under it) */ /* the page under it shows while it is swiped away */
-void phone_player_reset(void) { kbMuted = 0; ptrAt = -9; { void pplat_fullscreen(int on); pplat_fullscreen(1); } /* sideways from the first frame: the loading screen too, never upright first */ { extern int phPlayerLayout; void phone_relayout(void); phPlayerLayout = 1; phone_relayout(); } /* (opening sideways already: the player's rows at once) */ seekHeld = 0; tween_set(&seekDim, 0); closeShade = 0; cF = cV = cDX = cTX = cTY = cR = 0; cS = 1; cMode = 0; sentVol = -1; /* (a new film: its sound full again, whatever the last close left it at) */ video_drag(0, 0, 1); void pplat_fullscreen(int on); pplat_fullscreen(1); { void video_size_mode(const char *mode); video_size_mode(player_aspect()); } /* sideways as the player opens: its loading too (a trailer is found before it loads) */ locked = 0; panel = 0; tween_set(&panA, 0); ui_show(0); speed = 1; vBoost = 1; video_set_volume(100, 0); memset(&TD, 0, sizeof TD); openAt = app_now(); }
+void phone_player_reset(void) { kbMuted = 0; ptrAt = -9; ptrHoverT = -1; { void pplat_fullscreen(int on); pplat_fullscreen(1); } /* sideways from the first frame: the loading screen too, never upright first */ { extern int phPlayerLayout; void phone_relayout(void); phPlayerLayout = 1; phone_relayout(); } /* (opening sideways already: the player's rows at once) */ seekHeld = 0; tween_set(&seekDim, 0); closeShade = 0; cF = cV = cDX = cTX = cTY = cR = 0; cS = 1; cMode = 0; sentVol = -1; /* (a new film: its sound full again, whatever the last close left it at) */ video_drag(0, 0, 1); void pplat_fullscreen(int on); pplat_fullscreen(1); { void video_size_mode(const char *mode); video_size_mode(player_aspect()); } /* sideways as the player opens: its loading too (a trailer is found before it loads) */ locked = 0; panel = 0; tween_set(&panA, 0); ui_show(0); speed = 1; vBoost = 1; video_set_volume(100, 0); memset(&TD, 0, sizeof TD); openAt = app_now(); }
 int phone_player_ui(void) { return !locked && uiA.to > 0.5f; }
 /* a mouse or a trackpad over the film: moved, the controls come (and stay while it rests on them), they go as ever after;
    iOS's own pointer goes with them while the film plays (phone.c asks) */

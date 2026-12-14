@@ -48,18 +48,24 @@ static long peak_kb(void) { struct rusage u; getrusage(RUSAGE_SELF, &u);
 static const sbd_prev_api *loaded;
 static void load_once(void) {
   char *base = SDL_GetBasePath(), p[1200];
-#ifdef __APPLE__
-  snprintf(p, sizeof p, "%slibsbdts.dylib", base ? base : "");
-#else
-  snprintf(p, sizeof p, "%slibsbdts.so", base ? base : "");
-#endif
-  SDL_free(base);
   void *h = NULL;
+#ifdef __APPLE__
+  if (base) {
+    static const char *const rels[] = { "../MacOS/libsbdts.dylib", "../Frameworks/libsbdts.dylib", "libsbdts.dylib" };
+    for (int i = 0; i < 3 && !h; i++) { snprintf(p, sizeof p, "%s%s", base, rels[i]); h = dlopen(p, RTLD_NOW | RTLD_LOCAL); }
+  }
+  if (!h) h = dlopen("@executable_path/libsbdts.dylib", RTLD_NOW | RTLD_LOCAL);
+  SDL_free(base);
+#else
 #ifdef __ANDROID__
   h = dlopen("libsbprev.so", RTLD_NOW | RTLD_LOCAL); /* (a phone: a preview-only decoder, by name from the app's own libraries; else the converter's) */
   if (!h) h = dlopen("libsbdts.so", RTLD_NOW | RTLD_LOCAL);
 #endif
-  if (!h) h = dlopen(p, RTLD_NOW | RTLD_LOCAL); if (!h) { fprintf(stderr, "[prev] no converter library\n"); return; }
+  snprintf(p, sizeof p, "%slibsbdts.so", base ? base : "");
+  SDL_free(base);
+  if (!h) h = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+#endif
+  if (!h) { fprintf(stderr, "[prev] no converter library\n"); return; }
   const sbd_prev_api *(*get)(void) = (const sbd_prev_api *(*)(void))dlsym(h, "sbd_prev_get");
   const sbd_prev_api *a = get ? get() : NULL; if (!a || a->api() != SBD_PREV_VERSION) { fprintf(stderr, "[prev] the library has no preview decoder\n"); return; }
   loaded = a; fprintf(stderr, "[prev] the library can make previews\n");
