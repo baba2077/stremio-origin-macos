@@ -63,9 +63,22 @@ void ph_held_at(float x, float y, float w, float h) { float x1 = x + w, y1 = y +
    it gliding up; a new one opens, the rows under it making room; *k is its own (kept by the caller, -1 at first) */
 /* a row's cards, its gap, its name's size and room: a phone's; a tablet upright, grown with ph_tk() */
 static void row_dims(int wide, float *cw, float *ch, float *gap, float *top, int *fpx) { float g = ph_tk(); *cw = (wide ? WIDE_CW : POSTER_W) * g; *ch = (wide ? WIDE_CH : POSTER_H) * g; *gap = 14 * g; *top = 52 * g; *fpx = (int)((F_H2 - 2) * g + 0.5f); }
+static int cw_almost_done(const Item *it) {
+  if (!it || !it->cw || strcmp(it->type, "movie")) return 0;
+  return it->progress >= 0.90f || (it->left > 0.0f && it->left <= 7.0f && it->progress >= 0.85f);
+}
+static Item cwFinishItems[16]; static int cwFinishN;
+static void cw_finish_act(int idx, int b) { (void)b; if (idx < 0 || idx >= cwFinishN) return; ph_leave(&cwFinishItems[idx], 2, 4); }
 float row_draw_k(const char *title, const ItemList *l, int wide, float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx, float *k) {
-  int n = l ? l->n : 0, alive = 0; for (int i = 0; i < n; i++) if (!((l->items[i].cw || l->items[i].airAt > 0) && leave_k(&l->items[i], 2) > 0)) { alive = 1; break; }
-  float rcw, rch, rgap, rtop; int rpx; row_dims(wide, &rcw, &rch, &rgap, &rtop, &rpx); float want = alive ? 1 : 0, full = rch + rtop + 36 * ph_tk(); if (*k < 0) *k = want; else { *k += (want - *k) * fminf(1, phDt * 7); if (fabsf(*k - want) < 0.003f) *k = want; }
+  int n = l ? l->n : 0, alive = 0, anyFinish = 0;
+  for (int i = 0; i < n; i++) {
+    if (!((l->items[i].cw || l->items[i].airAt > 0) && leave_k(&l->items[i], 2) > 0)) {
+      alive = 1;
+      if (rowIdx == -2 && cw_almost_done(&l->items[i])) anyFinish = 1;
+    }
+  }
+  float extra = anyFinish ? 44 * ph_tk() : 0;
+  float rcw, rch, rgap, rtop; int rpx; row_dims(wide, &rcw, &rch, &rgap, &rtop, &rpx); float want = alive ? 1 : 0, full = rch + rtop + 36 * ph_tk() + extra; if (*k < 0) *k = want; else { *k += (want - *k) * fminf(1, phDt * 7); if (fabsf(*k - want) < 0.003f) *k = want; }
   if (*k <= 0.001f) return 0; float e = *k * *k * (3 - 2 * *k);
   if (!n) return full * e; /* (gone: only its room, closing) */
   if (e >= 0.999f) return row_draw(title, l, wide, y, s, rowIdx, focus, focusedIdx);
@@ -82,9 +95,15 @@ void ph_row_name(const char *title, float y, int fpx, float top) {
   if (e > 0.01f) { float ly = y + 6 + text_line_height(fpx) + 4; gfx_rrect(PAD, ly, tw, 4, 2, WHITE_A((int)(30 * e))); gfx_rrect(PAD, ly, tw * e, 4, 2, col_alpha(ACC, 0.9f * e)); } /* (a thin line fills under it as the hold goes) */
   gfx_scale_pop(); }
 float row_draw(const char *title, const ItemList *l, int wide, float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx) {
-  float cw, ch, gap, top, bot = 36 * ph_tk(); int fpx; row_dims(wide, &cw, &ch, &gap, &top, &fpx);
+  float g = ph_tk(), cw, ch, gap, top, bot = 36 * g; int fpx; row_dims(wide, &cw, &ch, &gap, &top, &fpx);
   if (!l || l->n <= 0) return 0;
-  if (y + top + ch < -10 || y > SB_H + 10) { scroll_tick(s); return top + ch + bot; }
+  int anyFinish = 0;
+  if (rowIdx == -2) {
+    cwFinishN = 0;
+    for (int i = 0; i < l->n; i++) if (cw_almost_done(&l->items[i]) && leave_k(&l->items[i], 2) <= 0) { anyFinish = 1; break; }
+    if (anyFinish) bot += 44 * g;
+  }
+  if (y + top + ch + (anyFinish ? 44 * g : 0) < -10 || y > SB_H + 10) { scroll_tick(s); return top + ch + bot; }
   ph_row_name(title, y, fpx, top);
   s->max = l->n * (cw + gap) - gap + 2 * PAD - SB_W; scroll_tick(s); ph_drag(0, y + top, SB_W, ch + 8, s, 0);
   int rtl = app_rtl();
@@ -92,6 +111,18 @@ float row_draw(const char *title, const ItemList *l, int wide, float y, Scroll *
     if (lk >= 0.999f) continue; if (lk > 0) { float k2 = 1 - 0.25f * lk; gfx_opacity_push(1 - lk); gfx_scale_push(k2, k2, x + cw / 2, y + top + ch / 2); } /* going: smaller and fainter, the next ones closing in */
     int pr = ph_pressed(x, y + top, cw, ch) || (focusedIdx == i && app_hold_progress() > 0);
     card_at(&l->items[i], x, y + top, cw, ch, wide, wide, lift_key(l, i), pr);
+    if (rowIdx == -2 && cw_almost_done(&l->items[i]) && lk <= 0.001f && cwFinishN < 16) {
+      float bx = x, by = y + top + ch + 10 * g, bh = 34 * g;
+      float hv = ph_hover(bx, by, cw, bh), pk = press_k(bx, by, cw, bh);
+      const char *lbl = T("Finished? Mark watched");
+      float isz = 18 * g, tw = text_width(lbl, F_TINY, 600, 0), tx = bx + cw / 2 - (isz + 6 * g + tw) / 2;
+      gfx_rrect(bx, by, cw, bh, bh / 2, WHITE_A(12 + (int)(18 * hv + 16 * pk)));
+      gfx_ring(bx, by, cw, bh, bh / 2, 1.0f, col_alpha(ACC2 | 0xff000000u, 0.32f + 0.42f * hv));
+      icon_draw("ph_check", tx, by + bh / 2 - isz / 2, isz, ACC2 | 0xff000000u);
+      text_draw(lbl, tx + isz + 6 * g, by + bh / 2 - text_line_height(F_TINY) / 2.0f, F_TINY, 600, col_mix(TXT2, TXT, hv), 0, cw - isz - 20 * g, ALIGN_LEFT);
+      int fi = cwFinishN++; cwFinishItems[fi] = l->items[i];
+      hit_act(bx, by - 4, cw, bh + 8, cw_finish_act, fi, 0);
+    }
     if (lk > 0) { gfx_scale_pop(); gfx_opacity_pop(); } else hit_add(x, y + top, cw, ch, focus, NULL, rowIdx, i); }
   return top + ch + bot;
 }
