@@ -298,8 +298,12 @@ int main(int argc, char **argv) {
 #ifdef SB_PHONE
   SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1"); SDL_SetHint("SDL_ANDROID_BLOCK_ON_PAUSE", "0"); /* (in the background the loop goes on, slowly: downloads and their notification) */ SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"); SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 #endif
-#ifdef SB_MAC
+#if defined(SB_MAC) && !defined(SB_MACOS)
   if (!getenv("SB_SHOW")) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1"); /* the preview takes no Dock icon and no focus */
+#elif defined(SB_MACOS)
+  if (getenv("SB_HEADLESS")) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
+  setenv("SDL_MAC_SCROLL_MOMENTUM", "1", 0);
+  SDL_SetHint("SDL_MAC_SCROLL_MOMENTUM", "1");
 #endif
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
 #ifdef SB_MAC
@@ -338,12 +342,18 @@ int main(int argc, char **argv) {
     if (win) SDL_DestroyWindow(win);
     gl_config(i ? 2 : 0); win = SDL_CreateWindow("Stremio Origin", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags); ctx = win ? SDL_GL_CreateContext(win) : NULL;
   }
-#ifdef SB_MAC
+#ifdef SB_MACOS
+  if (win && !getenv("SB_HEADLESS")) { SDL_ShowWindow(win); SDL_RaiseWindow(win); }
+#elif defined(SB_MAC)
   if (win && getenv("SB_SHOW")) { SDL_ShowWindow(win); SDL_RaiseWindow(win); } /* (started from a terminal it could stay behind, a Dock icon with no window in view) */
 #endif
   if (!win) { fprintf(stderr, "window: %s\n", SDL_GetError()); return 1; }
   if (!ctx) { fprintf(stderr, "context: %s\n", SDL_GetError()); return 1; }
-#ifdef SB_MAC
+#ifdef SB_MACOS
+  vsyncOn = getenv("SB_HEADLESS") ? 0 : (getenv("SB_VSYNC") ? atoi(getenv("SB_VSYNC")) : 1);
+  SDL_GL_SetSwapInterval(vsyncOn);
+  pace_init();
+#elif defined(SB_MAC)
   SDL_GL_SetSwapInterval(0); /* the Mac swap blocks for ever on an occluded window with vsync; the loop paces itself */
 #else
 #ifdef SB_PHONE
@@ -426,7 +436,11 @@ int main(int argc, char **argv) {
         SDL_Delay(250); last = SDL_GetTicks(); continue; } }
     while (SDL_PollEvent(&e)) {
       if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND || e.type == SDL_APP_TERMINATING) { inBg = 1; continue; }
-      if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_HIDDEN || e.window.event == SDL_WINDOWEVENT_MINIMIZED)) { inBg = 1; continue; } /* (some Android versions tell this first) */
+      if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_HIDDEN || e.window.event == SDL_WINDOWEVENT_MINIMIZED)) {
+#ifdef SB_MAC
+        if (macScreen.fbo && e.window.event == SDL_WINDOWEVENT_HIDDEN) continue;
+#endif
+        inBg = 1; continue; } /* (some Android versions tell this first) */
       if (getenv("SB_EVLOG") || frame < 120) if (e.type == SDL_QUIT || e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_WINDOWEVENT) fprintf(stderr, "[ev] type=%d%s sc=%d sym=%d win=%d\n", e.type, e.type == SDL_QUIT ? " QUIT" : "", e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ? e.key.keysym.scancode : 0, e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ? e.key.keysym.sym : 0, e.type == SDL_WINDOWEVENT ? e.window.event : 0);
       if (e.type == SDL_QUIT) { fprintf(stderr, "[exit] SDL_QUIT\n"); app_quit(); }
 #if defined(SB_PHONE) && !defined(__ANDROID__)
@@ -436,7 +450,9 @@ int main(int argc, char **argv) {
       else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_BACKSPACE) { extern void phone_backspace(void); phone_backspace(); } /* the keyboard's delete key, apart from the phone's Back */
 #endif
       else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) { int k = plat_map_key(&e.key);
+#ifndef SB_MACOS
         if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN) app_quit();
+#endif
         if (!k && e.type == SDL_KEYDOWN && SDL_IsTextInputActive() && (e.key.keysym.sym == SDLK_BACKSPACE || e.key.keysym.sym == SDLK_DELETE || e.key.keysym.scancode == SDL_SCANCODE_BACKSPACE)) { app_text("\b"); continue; } /* (#113: the TV's on-screen keyboard's delete, typing: a character off, as the remote's Back does) */
         if (k) app_key(k, e.type == SDL_KEYDOWN, e.key.repeat);
         /* the remote's number keys: digits typed into whatever takes text (a sign-in field, Search, a profile's name,
@@ -451,9 +467,13 @@ int main(int argc, char **argv) {
       else if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION) && e.button.which != SDL_TOUCH_MOUSEID) { /* a mouse or a trackpad (an iPad's, an iPhone's, the Mac preview's): the phone's pointer (src/phone/phone.c: its light over things, a click a tap, the right button a hold, a drag a finger's) */
         int ww, wh; SDL_GetWindowSize(win, &ww, &wh); float mx = (e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x) / (float)ww, my = (e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y) / (float)wh;
         phone_mouse(e.type == SDL_MOUSEMOTION ? 0 : e.type == SDL_MOUSEBUTTONDOWN ? 1 : 2, e.type == SDL_MOUSEMOTION ? 0 : e.button.button, mx, my, e.common.timestamp, (SDL_GetModState() & KMOD_CTRL) != 0); }
-      else if (e.type == SDL_MOUSEWHEEL && e.wheel.which != SDL_TOUCH_MOUSEID) { int ww, wh; SDL_GetWindowSize(win, &ww, &wh); phone_wheel(e.wheel.mouseX / (float)ww, e.wheel.mouseY / (float)wh, e.wheel.preciseX, e.wheel.preciseY, (SDL_GetModState() & KMOD_SHIFT) != 0); } /* the wheel, two fingers on a trackpad: what is under the pointer scrolls */
+      else if (e.type == SDL_MOUSEWHEEL && e.wheel.which != SDL_TOUCH_MOUSEID) { int ww, wh; SDL_GetWindowSize(win, &ww, &wh); int mx = e.wheel.mouseX, my = e.wheel.mouseY; if (mx == 0 && my == 0) SDL_GetMouseState(&mx, &my); phone_wheel(mx / (float)ww, my / (float)wh, e.wheel.preciseX, e.wheel.preciseY, (SDL_GetModState() & KMOD_SHIFT) != 0); } /* the wheel, two fingers on a trackpad: what is under the pointer scrolls */
       else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_LEAVE) phone_mouse(3, 0, 0, 0, 0, 0);
-      else if ((e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) && SDL_GetTouchDeviceType(e.tfinger.touchId) == SDL_TOUCH_DEVICE_INDIRECT_RELATIVE) {} /* (the Mac's trackpad as touches: its pointer and wheel are the mouse's, its fingers are not the screen's) */
+#ifdef SB_MACOS
+      else if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) {} /* (macOS trackpad touches come via mouse/wheel events, never touchscreen fingers) */
+#else
+      else if ((e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) && SDL_GetTouchDeviceType(e.tfinger.touchId) != SDL_TOUCH_DEVICE_DIRECT) {} /* (trackpad touches: its pointer and wheel are the mouse's, its fingers are not the screen's) */
+#endif
 #endif
       else if (e.type == SDL_MOUSEMOTION) { if (e.motion.x || e.motion.y) app_pointer_move(e.motion.x * SB_W / w, e.motion.y * SB_H / h); }
       else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { if (e.button.button == SDL_BUTTON_LEFT) app_pointer_button(e.type == SDL_MOUSEBUTTONDOWN, e.button.x * SB_W / w, e.button.y * SB_H / h); }
@@ -477,6 +497,9 @@ int main(int argc, char **argv) {
          and every animation ran up to twice as fast, a slide becoming a jump); a stalled one moves 50 ms at most */
       static Uint64 pc0; Uint64 pc = SDL_GetPerformanceCounter(); if (pc0) dt = (float)((double)(pc - pc0) / (double)SDL_GetPerformanceFrequency()); pc0 = pc;
       if (dt > 0.05f) dt = 0.05f; if (dt < 0) dt = 0;
+#ifdef SB_MACOS
+      if (dt < 0.001f) dt = 0.001f;
+#else
       /* but each step a whole number of the screen's frames: the time is read wherever the frame happened to wait (in the
          swap one frame, inside a GL call the next), so on time frames measured 2 ms then 12 ms and a motion jerked
          (the bar's face growing in, 2026-11-20). The rate learned from the frames (120, 90, 60 or 30 a second); the
@@ -485,7 +508,9 @@ int main(int argc, char **argv) {
         for (int i = 1; i < 4; i++) if (fabsf(avg - P[i]) < fabsf(avg - p)) p = P[i];
         float r = rest + dt; int n = (int)(r / p + 0.25f); if (n < 1) n = 1; if (n > 6) n = 6; float out = n * p; rest = r - out; if (rest > 2 * p) rest = 2 * p; if (rest < -2 * p) rest = -2 * p;
         static int raw = -1; if (raw < 0) raw = getenv("SB_RAWDT") != NULL; /* (read once) */
-        if (!raw) dt = out; } }
+        if (!raw) dt = out; }
+#endif
+    }
 #else
     { float pp = (float)pace_period() / 1000.0f; if (pp <= 0) pp = 1 / 60.0f; /* motion on the 60 Hz clock: an on-time frame is one period (no millisecond jitter); a slow one moves it 3 periods at most (no jump) */
       if (dt > pp * 0.5f && dt < pp * 1.5f) dt = pp; else if (dt > pp * 3) dt = pp * 3; }
@@ -622,7 +647,9 @@ int main(int argc, char **argv) {
     nerds_frame((float)(tCpu1 - tCpu0), gfx_draw_calls(), gfx_quads());
     static double accCpu, accSwap; static int accN; accCpu += tCpu1 - tCpu0; accSwap += tSwap - tCpu1; accN++;
     { static double gAcc, gMax; static int gN; if (glFinishDev) { double g = (double)(tG1 - tG0) * 1000.0 / (double)SDL_GetPerformanceFrequency(); gAcc += g; if (g > gMax) gMax = g; if (++gN == 300) { fprintf(stderr, "[gpu] %.2f ms a frame (worst %.1f) on %s\n", gAcc / gN, gMax, stress_screen()); gAcc = gMax = 0; gN = 0; } } } /* (development, SB_GLFINISH: the GPU's own time) */
-#ifdef SB_MAC
+#ifdef SB_MACOS
+    if (!vsyncOn) { if (stress_on()) pace_wait((double)(tSwap - tCpu0) + accPreFrame); else SDL_Delay(8); } else pace_observe();
+#elif defined(SB_MAC)
     if (stress_on()) pace_wait((double)(tSwap - tCpu0) + accPreFrame); else SDL_Delay(16); /* a stress run on the Mac checks the run itself (its numbers are not the TV's) */
 #else
     { int pm = profN; if (!vsyncOn) pace_wait((double)(tSwap - tCpu0) + accPreFrame); else pace_observe(); if (profSlow) profN = pm; } /* the wait is not the frame's */

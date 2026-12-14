@@ -179,7 +179,24 @@ static void ted_menu_act(int slot, int m) { TEd *e = teds[slot]; if (!e) return;
   if ((m == TM_CUT || m == TM_COPY) && b > a) { char t[600]; int n = b - a < 599 ? b - a : 599; memcpy(t, e->s + a, n); t[n] = 0; SDL_SetClipboardText(t); if (m == TM_CUT) del_sel(e); else e->anc = e->cur = b; }
   else if (m == TM_PASTE) { char *c = SDL_GetClipboardText(); if (c) { for (char *p = c; *p; p++) if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' '; ted_insert(e, c); SDL_free(c); } }
   else if (m == TM_ALL) { e->anc = 0; e->cur = e->len; pplat_haptic_k(HK_TICK, 0.5f); if (e->len) { e->menu = 1; return; } }
-  e->menu = 0; e->movedAt = app_now(); }
+  e->menu = 0; e->movedAt = app_now(); if (e->changed && (m == TM_CUT || m == TM_PASTE)) e->changed(); }
+int ted_cmd(SDL_Keycode sym) {
+  int slot = -1; for (int i = 0; i < 8; i++) if (teds[i] && teds[i]->focused) { slot = i; break; }
+  if (slot < 0) return 0; TEd *e = teds[slot];
+  if (sym == SDLK_a) { e->anc = 0; e->cur = e->len; e->menu = 0; e->movedAt = app_now(); return 1; }
+  if (sym == SDLK_c && !e->secret) { ted_menu_act(slot, TM_COPY); return 1; }
+  if (sym == SDLK_x && !e->secret) { ted_menu_act(slot, TM_CUT); return 1; }
+  if (sym == SDLK_v) { ted_menu_act(slot, TM_PASTE); return 1; }
+  return 0;
+}
+int ted_active_backspace(void) {
+  for (int i = 0; i < 8; i++) if (teds[i] && teds[i]->focused) {
+    ted_backspace(teds[i]);
+    if (teds[i]->changed) teds[i]->changed();
+    return 1;
+  }
+  return 0;
+}
 static int nfDrawn, nfUp; /* a native field drawn this frame; one up now */
 void ph_native_field_frame(void) { if (nfUp && !nfDrawn) { pplat_field_hide(); nfUp = 0; } nfDrawn = 0; }
 extern float ph_px_per_unit(void);

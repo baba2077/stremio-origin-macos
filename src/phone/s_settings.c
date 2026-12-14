@@ -215,6 +215,8 @@ static void lg_reason(int i, int b) { (void)b; if (LG.state != 2 || i < 0 || i >
 static void lg_issue(int a, int b) { (void)a; (void)b; char u[600]; snprintf(u, sizeof u, "%s?title=%s&body=Log%%20code%%3A%%20%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20", SB_ISSUES, "Issue%20from%20the%20phone", LG.out, update_current(),
 #ifdef SB_IOS
   "iOS"
+#elif defined(SB_MACOS)
+  "macOS"
 #else
   "Android"
 #endif
@@ -244,6 +246,11 @@ static void lg_draw(float a) {
 static const PhSheet lgSheet = { lg_draw, NULL, NULL };
 static void logs_act(int a, int b) { (void)a; (void)b; LG.state = 2; LG.out[0] = 0; ph_sheet_open(&lgSheet); } /* (the reason first: lg_reason starts the share) */
 static void tmdb_act(int a, int b) { (void)a; (void)b; tmdb_key_clear(); toast(T("Titles and descriptions in English"), 2000, NULL); }
+#ifdef SB_MACOS
+static void tmdb_paste_act(int a, int b) { (void)a; (void)b; char *c = SDL_GetClipboardText();
+  if (!c || !*c || !tmdb_key_set(c)) { toast(T("Copy a valid TMDB API key first"), 2400, NULL); if (c) SDL_free(c); return; }
+  SDL_free(c); toast(T("TMDB key saved"), 2000, NULL); }
+#endif
 static void lang_pick(int i) { if (i < 0 || i >= i18n_lang_count() + 1) return; store_set("uiLang", i == 0 ? "auto" : i18n_lang_code(i - 1)); store_flush(); toast(T("The app restarts in the new language"), 2000, NULL); i18n_init(plat_asset_dir(), store_get("uiLang", "auto")); text_set_rtl(i18n_rtl()); }
 static void lang_row(int i, int b) { (void)b; const char *cur = store_get("uiLang", "auto"); const char *code = i ? i18n_lang_code(i - 1) : "auto"; if (strcmp(cur, code)) lang_pick(i); }
 __attribute__((unused)) static void lang_act(int a, int b) { (void)a; (void)b; const char *lines[40]; static char buf[40][64]; int n = i18n_lang_count(); if (n > 80) n = 80; snprintf(buf[0], 64, "%s", T("Auto")); lines[0] = buf[0]; const char *cur = store_get("uiLang", "auto"); int c = 0;
@@ -685,7 +692,12 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
         grp(y, n + 1); for (int i = 0; i <= n; i++) { const char *code = i ? i18n_lang_code(i - 1) : "auto"; int on = !strcmp(cur, code); rres = 90; row_base(y, NULL, 0, i ? i18n_lang_name(code) : T("Auto"), NULL, RH);
           if (on) icon_draw("ph_check", gx + gw - 26 - 40, y + RH / 2 - 20, 40, ACC2); hit_act(gx, y, gw, RH, lang_row, i, 0); y += RH; } y = grp_end(); }
       if (keyRow) { grp(y, 1 + (tmdb_has_key() ? 1 : 0)); }
-      if (keyRow) { int on = tmdb_has_key(); act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Only in English. Add a free TMDB key in Settings on the TV"), NULL, 0); y += RH;
+      if (keyRow) { int on = tmdb_has_key();
+#ifdef SB_MACOS
+        act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Paste a free TMDB API key from clipboard (enables For you & translations)"), on ? NULL : tmdb_paste_act, 0); y += RH;
+#else
+        act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Only in English. Add a free TMDB key in Settings on the TV"), NULL, 0); y += RH;
+#endif
         if (on) { act_row(y, NULL, 0, T("Remove the TMDB key"), T("Titles and descriptions go back to English"), tmdb_act, 0); y += RH; } }
       if (keyRow) y = gTop + gH + 30; break; }
     case P_ADDONS: { title = T("Addons"); cJSON *list = sb_addons(); int n = cJSON_GetArraySize(list), i = 0; const cJSON *ad;

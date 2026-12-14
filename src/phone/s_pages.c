@@ -94,6 +94,7 @@ static void lib_draw(void) {
   else y += poster_grid(&L.shown, y, lib_focus, 0, L.fi);
   gfx_offset_pop(); gfx_opacity_pop();
   L.v.max = y + L.v.pos - (SB_H - INS_B - BAR_H - ctx_room()) + 30;
+  if (L.v.max < 0) L.v.max = 0;
 /* the header: the name large in the middle, under it a pill with how many and the order (a tap changes the order);
      scrolled, it gathers into a slim bar of glass with the name alone */
   /* a tablet: the name and the pill scroll away with the posters (under the chips, fading), the order comes onto the
@@ -686,5 +687,7 @@ static void so_key_back(void) { sOpen = 0; Q.editing = 0; phone_keyboard(0); twe
 /* the keyboard's delete key: the field being typed in (the search layer, or the sign-in page) */
 void phone_backspace(void) {
   if (sOpen) { if (Q.q[0]) { ted_backspace(q_ed()); Q.typedAt = app_now(); Q.asked = 0; Q.sugAsked = 0; } return; }
-  if (SCR == SCR_LOGIN) ted_backspace(g_ed());
+  if (SCR == SCR_LOGIN) { ted_backspace(g_ed()); return; }
+  extern int ted_active_backspace(void);
+  ted_active_backspace();
 }

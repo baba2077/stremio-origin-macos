@@ -291,6 +291,15 @@ int tmdb_has_key(void) { drain(); return key[0] != 0; }
 int tmdb_call_any(const char *path, char *url, size_t ucap, char *hdr, size_t hcap) { if (!key[0] || !apiBase[0]) return 0; call_url(path, key, url, ucap, hdr, hcap); return 1; }
 int tmdb_call(const char *path, char *url, size_t ucap, char *hdr, size_t hcap) { drain(); if (!key[0] || !apiBase[0]) return 0; call_url(path, key, url, ucap, hdr, hcap); return 1; }
 void tmdb_key_clear(void) { remove(keyPath); snprintf(key, sizeof key, "%s", builtin); resetReq = 1; }
+int tmdb_key_set(const char *raw) {
+  if (!inited) tmdb_init();
+  if (!raw) return 0;
+  char k[420]; strip_ws(raw, k, sizeof k); if (!key_ok(k)) return 0;
+  if (!write_file(keyPath, k, strlen(k))) return 0;
+  pthread_mutex_lock(&mu); snprintf(phoneKey, sizeof phoneKey, "%s", k); phoneKeyGen++; pthread_mutex_unlock(&mu);
+  snprintf(key, sizeof key, "%s", k); resetReq = 1; drain();
+  return 1;
+}
 int tmdb_builtin(void) { if (!inited) tmdb_init(); return builtin[0] != 0; }
 unsigned tmdb_generation(void) { drain(); return gen; }
 int tmdb_wanted(const char *id) { drain(); return key[0] && strcmp(i18n_lang(), "en") && is_imdb(id); }

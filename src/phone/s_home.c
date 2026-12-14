@@ -59,6 +59,22 @@ static uint32_t disc_page(void) { return col_mix(PAGE | 0xff000000u, ACC | 0xff0
 static char swOld[600]; static double swReadyAt; static int swOn;
 static void feat_switch(void) { if (F.n && keepUrl[0]) { snprintf(swOld, sizeof swOld, "%s", keepUrl); swOn = 1; swReadyAt = 0; } F.n = 0; F.idx = 0; F.s.pos = 0; F.s.vel = 0; F.touchAt = app_now(); }
 static float sw_k(void) { if (!swOn) return 1; if (!swReadyAt) return 0; float k = (float)((app_now() - swReadyAt) / 0.4); if (k >= 1) { swOn = 0; swOld[0] = 0; return 1; } return k * k * (3 - 2 * k); }
+static void feat_step(int dir) {
+  if (F.n <= 0) return;
+  F.idx = (F.idx + (dir > 0 ? 1 : F.n - 1)) % F.n;
+  F.touchAt = app_now();
+  F.s.vel = 0;
+  F.s.wq = 0;
+}
+static void feat_dot_act(int i, int b) {
+  (void)b;
+  if (i < 0 || i >= F.n) return;
+  F.idx = i;
+  F.touchAt = app_now();
+  F.s.vel = 0;
+  F.s.wq = 0;
+}
+static void feat_nav_act(int dir, int b) { (void)b; feat_step(dir); }
 static float feat_draw(float y) {
   float hh = SB_W * 1.02f + INS_T, W = SB_W, gs = ph_tk(); int wide = SB_W > SB_H, tab = ph_tabw(), tup = ph_tablet() && !wide, big = tab || tup; if (wide) hh = SB_H * 0.74f; if (tab) hh = SB_H * 0.62f; /* (a tablet sideways: a big picture at the top; going down it slides away slower and dims, the rows come up over it) */
   if (tup) hh = fmaxf(SB_H * 0.53f, W * 9 / 16 + INS_T); /* (a tablet upright: about half the screen, never the phone's square two thirds; the picture cut at its sides only) */
@@ -67,12 +83,35 @@ static float feat_draw(float y) {
   if (!F.n) { GLuint ot = swOn && swOld[0] ? img_get_shaped(swOld, (int)W, (int)bh, 0, ffit) : 0; gfx_clip_push(0, y, W, hh); if (ot) gfx_image(ot, 0, y - boff, W, bh, 0, WHITE_A(255), 0, 0, 1, 1); else ph_box(0, y, W, hh, 0); gfx_clip_pop(); return hh; } /* (the new titles not known yet: the picture shown before stays) */
   /* the strip: the finger moves it; let go, it settles on the page it was nearest (a flick goes one on); alone 5 s, it goes on */
   { static double drawnAt; if (drawnAt > 0 && app_now() - drawnAt > 0.3) F.touchAt += app_now() - drawnAt; drawnAt = app_now(); } /* (out of sight, its clock stops: back to it, as it was left, the one a page came from or goes back into still there) */
-  ph_drag(0, y, W, hh - 120, &F.s, 0);
-  if (F.s.drag) { F.dragged = 1; F.touchAt = app_now(); }
-  else { if (F.dragged) { F.dragged = 0; float v = -F.s.vel; int to = (int)floorf(F.s.pos / W + 0.5f); if (v < -600 && F.s.pos / W < F.idx + 0.5f) to = F.idx + 1; else if (v > 600 && F.s.pos / W > F.idx - 0.5f) to = F.idx - 1; F.idx = to < 0 ? 0 : to >= F.n ? F.n - 1 : to; F.s.vel = 0; F.touchAt = app_now(); }
+  ph_drag(0, y, W, hh - 48, &F.s, 0);
+  float wd = F.s.wRaw; F.s.wRaw = 0;
+  static float lastPos;
+  if (F.s.drag) { F.dragged = 1; F.touchAt = app_now(); lastPos = F.s.pos; }
+  else {
+    if (!F.dragged) F.s.pos = lastPos;
+    if (F.dragged) { F.dragged = 0; float diff = F.s.pos - F.idx * W, v = -F.s.vel;
+      float thR = F.idx == F.n - 1 ? W * 0.04f : W * 0.10f;
+      float thL = F.idx == 0 ? W * 0.04f : W * 0.10f;
+      if (v < -300 || diff > thR) feat_step(1); else if (v > 300 || diff < -thL) feat_step(-1);
+      F.s.vel = 0; F.touchAt = app_now(); }
+    if (wd != 0) {
+      static float wAcc; static double wAt; static unsigned wSeq; static int wDone;
+#ifdef SB_MACOS
+      extern int pplat_wheel_precise(void); extern unsigned pplat_wheel_seq(void);
+      if (pplat_wheel_precise()) {
+        unsigned seq = pplat_wheel_seq();
+        if (seq != wSeq || app_now() - wAt > 0.25) { wAcc = 0; wDone = 0; wSeq = seq; }
+        wAcc += wd; wAt = app_now(); F.touchAt = app_now();
+        if (!wDone && fabsf(wAcc) > 40.0f) { feat_step(wAcc > 0 ? 1 : -1); wDone = 1; }
+      } else
+#endif
+      if (app_now() - wAt > 0.14) { wAt = app_now(); feat_step(wd > 0 ? 1 : -1); }
+    }
     if (app_now() - F.touchAt > 5) { F.idx = (F.idx + 1) % F.n; F.touchAt = app_now(); }
-    float tgt = F.idx * W; F.s.pos += (tgt - F.s.pos) * clampf(phDt * 9, 0, 1); if (fabsf(tgt - F.s.pos) < 0.5f) F.s.pos = tgt; }
-  { static float lw; if (lw > 0 && lw != W && !F.s.drag && ph_tablet_seen()) F.s.pos *= W / lw; lw = W; } /* (turned or resized: the same title in place, never sliding to it) */
+    float tgt = F.idx * W; F.s.pos += (tgt - F.s.pos) * clampf(phDt * 9, 0, 1); if (fabsf(tgt - F.s.pos) < 0.5f) F.s.pos = tgt;
+    lastPos = F.s.pos;
+  }
+  { static float lw; if (lw > 0 && lw != W && !F.s.drag && ph_tablet_seen()) { F.s.pos *= W / lw; lastPos = F.s.pos; } lw = W; } /* (turned or resized: the same title in place, never sliding to it) */
   F.s.max = (F.n - 1) * W;
   { const Item *c = &F.it[F.idx]; accent_scope(c->id, c->poster, c->logo); } /* (not while drawn as a picture under another page: that page keeps its colour) */ /* the shown title's colour, for the whole page (as the user's colour setting allows; it fades over) */
   /* the titles crossfade as they change (a picture moves a little, never cut by its neighbour's edge): the pictures, the nearest last */
@@ -115,7 +154,27 @@ static float feat_draw(float y) {
   gfx_clip_pop();
   /* the dots: the one shown long, the others small, gliding */
   { float dy = y + hh - 34, tot = 0; for (int i = 0; i < F.n; i++) { tween_to(&F.dotW[i], i == F.idx ? 34 : 12, 0.3f, EASE_WEB); tween_tick(&F.dotW[i], phDt); tot += F.dotW[i].v + 10; } tot -= 10;
-    float dx = W / 2 - tot / 2; for (int i = 0; i < F.n; i++) { float w = F.dotW[i].v, on = clampf((w - 12) / 22, 0, 1); gfx_rrect(dx, dy, w, 12, 6, col_mix(WHITE_A(80), WHITE_A(240), on)); if (i == F.idx && app_now() - F.touchAt < 5 && !F.s.drag) { float f = (float)((app_now() - F.touchAt) / 5); gfx_clip_push(dx, dy - 1, w * f, 14); gfx_rrect(dx, dy, w, 12, 6, ACC2 | 0xff000000u); gfx_clip_pop(); } /* (the whole dot revealed from its start: never a rounded shape narrower than its rounding) */ dx += w + 10; } } /* (the one shown fills up until it moves on) */
+    float dotsX = W / 2 - tot / 2, dx = dotsX; for (int i = 0; i < F.n; i++) { float w = F.dotW[i].v, on = clampf((w - 12) / 22, 0, 1); gfx_rrect(dx, dy, w, 12, 6, col_mix(WHITE_A(80), WHITE_A(240), on)); if (i == F.idx && app_now() - F.touchAt < 5 && !F.s.drag) { float f = (float)((app_now() - F.touchAt) / 5); gfx_clip_push(dx, dy - 1, w * f, 14); gfx_rrect(dx, dy, w, 12, 6, ACC2 | 0xff000000u); gfx_clip_pop(); } /* (the whole dot revealed from its start: never a rounded shape narrower than its rounding) */ hit_act(dx - 5, dy - 16, w + 10, 44, feat_dot_act, i, 0); dx += w + 10; }
+#ifdef SB_MACOS
+    if (F.n > 1) {
+      float hx, hy; int over = ph_pointer(&hx, &hy) && hx >= 0 && hx <= W && hy >= y && hy <= y + hh;
+      static Tween navA; tween_to(&navA, over ? 1 : 0, over ? 0.16f : 0.25f, EASE_CSS_EASE); tween_tick(&navA, phDt);
+      float r = 18, cy = dy + 6;
+      for (int sd = -1; sd <= 1; sd += 2) {
+        float cx = sd < 0 ? dotsX - 30 : dotsX + tot + 30;
+        float pk = press_hv(cx - r - 4, cy - r - 4, 2 * r + 8, 2 * r + 8), hv = phHv;
+        float sc = 1 - 0.06f * pk + 0.06f * hv;
+        float alpha = 0.38f + 0.32f * navA.v + 0.30f * hv;
+        gfx_scale_push(sc, sc, cx, cy);
+        gfx_circle(cx, cy, r, BLACK_A((int)(120 * alpha)));
+        gfx_ring(cx - r, cy - r, 2 * r, 2 * r, r, 1.0f, WHITE_A((int)((45 + 65 * hv) * alpha)));
+        icon_draw_rot("ph_back", cx - 10, cy - 10, 20, WHITE_A((int)(240 * alpha)), sd > 0 ? 180 : 0);
+        gfx_scale_pop();
+        hit_act(cx - r - 6, cy - r - 6, 2 * r + 12, 2 * r + 12, feat_nav_act, sd, 0);
+      }
+    }
+#endif
+  } /* (the one shown fills up until it moves on) */
   return hh;
 }
 static Board *me(void) { return &B[0]; } /* (one board: Home) */

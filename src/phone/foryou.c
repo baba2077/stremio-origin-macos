@@ -4,6 +4,7 @@
    titles already on the phone come first. Nothing is asked here: the engine builds on its own and the row reads it. */
 #include "phone/phone.h"
 #include "core/taste.h"
+#include "core/tmdb.h"
 #include "core/stremio.h"
 #include "core/i18n.h"
 #include "core/hit.h"
@@ -103,7 +104,7 @@ int ph_foryou_tile_now(void) { return rq_unrated() >= RATE_MIN && (fyM.chosen < 
 float ph_foryou_row(float y, HitFn focus, int rowIdx, int focusedIdx, int filter) {
   if (!sb_signed_in()) return 0; /* (Taste builds for an account: signed out, no row) */
   rq_preview_open();
-  refresh(filter); const float cw = POSTER_W, ch = POSTER_H, gap = 14; int ready = taste_ready(), tile = rq_unrated() >= RATE_MIN && (fyM.chosen < 0 || fyM.chosen == TMD_FORYOU); /* (Rate a few only on For you itself, never a mood's picks, and only with enough watched titles left unmarked) */
+  refresh(filter); if (!tmdb_has_key() && !fy.n) return 0; /* (no TMDB key: never show infinite loading placeholders) */ const float cw = POSTER_W, ch = POSTER_H, gap = 14; int ready = taste_ready(), tile = rq_unrated() >= RATE_MIN && (fyM.chosen < 0 || fyM.chosen == TMD_FORYOU); /* (Rate a few only on For you itself, never a mood's picks, and only with enough watched titles left unmarked) */
   if (ready && !fy.n && !tile) return 0; /* (nothing to show: no row) */
   if (shownVer != taste_version()) { shownVer = taste_version(); nshown = 0; }
   float top = y; y += chips_draw(y) + 22; /* (the big For you pill is the row's name; the moods beside it) */
@@ -178,6 +179,9 @@ static void rq_go(int how) { if (rqAt >= rqN || rqFly) return; int m = how == 1 
 static void rq_undo(void) { if (rqFly || !rqHN) return; rqHN--; int at = rqH[rqHN].at; taste_set_mark(rq[at].id, rq[at].type, rqH[rqHN].was); pplat_haptic_k(HK_TICK, 0.5f);
   rqAt = at; rqBack = rqH[rqHN].how ? rqH[rqHN].how : 3; rqInAt = app_now(); rqDX = rqDY = 0; for (int m = 0; m < 4; m++) rqSA[m] = 0; app_refresh_boards(); } /* (it comes back from the side it went; its mark gone everywhere) */
 static void rq_btn(int how, int b) { (void)b; if (how == 9) rq_undo(); else rq_go(how); }
+#ifdef SB_MACOS
+static void rq_close_act(int a, int b) { (void)a; (void)b; rqClosing = 1; ph_sheet_close(); }
+#endif
 static const char *rq_poster(const Item *it, char *buf, size_t cap) { if (it->poster[0]) return it->poster; snprintf(buf, cap, "https://images.metahub.space/poster/medium/%s/img", it->id); return buf; }
 static const char *rq_art(const Item *it, char *buf, size_t cap) { if (it->background[0]) return it->background; if (!strncmp(it->id, "tt", 2)) { snprintf(buf, cap, "https://images.metahub.space/background/medium/%s/img", it->id); return buf; } return rq_poster(it, buf, cap); } /* (the backdrop: no title printed on it, the logo says it) */
 /* one card at its place, upright (drawn into the target when carried) */
@@ -222,7 +226,14 @@ static void rq_draw(float a) {
   float availH = SB_H - top - headH - footH, availW = (land ? SB_W * 0.5f : SB_W - 2 * PAD - 40), ph = fminf(availH, availW * 1.5f), pw = ph / 1.5f, px = SB_W / 2 - pw / 2, py = top + headH + (availH - ph) / 2;
   if (land) { px = SB_W * 0.34f - pw / 2; } /* (sideways: the card to the left of the middle, the buttons beside it) */
   gfx_opacity_push(e); gfx_offset_push(0, pullY);
-  { float hy = top + 4; gfx_rrect(SB_W / 2 - 30, hy, 60, 6, 3, WHITE_A(110)); /* the handle, and what it means */
+  { float hy = top + 4;
+#ifdef SB_MACOS
+    float cx = PAD + 40, cy = top + 40, r = 40, pk = press_k(cx - r, cy - r, 2 * r, 2 * r), sc = 1 - 0.08f * pk;
+    gfx_scale_push(sc, sc, cx, cy); gfx_circle(cx, cy, r, WHITE_A(22)); icon_draw("ph_x", cx - 18, cy - 18, 36, WHITE_A(230)); gfx_scale_pop();
+    hit_act(cx - r - 8, cy - r - 8, 2 * r + 16, 2 * r + 16, rq_close_act, 0, 0);
+#else
+    gfx_rrect(SB_W / 2 - 30, hy, 60, 6, 3, WHITE_A(110)); /* the handle, and what it means */
+#endif
     text_draw(T("Rate a few"), SB_W / 2, hy + (land ? 22 : 30), land ? F_H2 - 6 : F_H2 - 2, 800, WHITE_A(255), -0.2f, SB_W - 2 * PAD, ALIGN_CENTER); }
   if (rqAt >= rqN) { /* all done: a heart pops in, then it goes by itself */
     static double endAt; static int endFor = -1; if (rqEndReset) { rqEndReset = 0; endFor = -1; } if (endFor != rqN) { endFor = rqN; endAt = app_now(); }
@@ -236,7 +247,11 @@ static void rq_draw(float a) {
     float noTop = land ? SB_H : py + ph + 20; /* (the buttons are taps, never a swipe's start) */
     if (!rqFly && !rqClosing) { if (down && !rqDrag && a > 0.99f && ph_last_press() > rqOpenPress && y0 < noTop && (!land || x0 < SB_W * 0.68f)) { rqDrag = 1; rqLock = 0; rqOnCard = x0 >= px && x0 <= px + pw && y0 >= py && y0 <= py + ph; rqVX = rqVY = 0; rqLX = fx; rqLY = fy; rqLT = now; rqBack = 0; }
       if (rqDrag && down) { float mx = fx - x0, my = fy - y0;
+#ifdef SB_MACOS
+        if (!rqLock && (fabsf(mx) > 12 || fabsf(my) > 12)) rqLock = rqOnCard ? 1 : 3; /* (3: nothing to move) */
+#else
         if (!rqLock && (fabsf(mx) > 12 || fabsf(my) > 12)) rqLock = my > 0 && my > fabsf(mx) * 1.2f ? 2 : rqOnCard ? 1 : 3; /* (3: nothing to move) */
+#endif
         if (rqLock == 1) { rqDX = mx; rqDY = fminf(my, 60 + (my - 60) * 0.25f); } else if (rqLock == 2) rqPull = my > 0 ? my : my * 0.2f;
         float dt = (float)(now - rqLT); if (dt > 0.004f) { rqVX = rqVX * 0.6f + 0.4f * (fx - rqLX) / dt; rqVY = rqVY * 0.6f + 0.4f * (fy - rqLY) / dt; rqLX = fx; rqLY = fy; rqLT = now; } }
       else if (rqDrag) { rqDrag = 0; float tx = SB_W * 0.22f, ty = SB_H * 0.13f; int flickX = fabsf(rqVX) > 1300 && fabsf(rqDX) > 30, flickU = rqVY < -1300 && rqDY < -30;

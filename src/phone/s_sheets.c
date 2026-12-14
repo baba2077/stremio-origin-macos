@@ -243,7 +243,9 @@ static void m_pop(float a, const cJSON *mm, const Item *full, const char *desc) 
   if (full->metaLine[0] || mAge[0]) { float mx = x0; if (mAge[0]) { float bw = text_width(mAge, F_SMALL, 800, 0) + 24; gfx_ring(mx, ty, bw, 40, 10, 1.5f, WHITE_A(170)); text_draw(mAge, mx + 12, ty + 20 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 800, WHITE_A(225), 0, 0, ALIGN_LEFT); mx += bw + 14; } if (full->metaLine[0]) meta_line_draw(full, mx, ty + 4, F_SMALL, WHITE_A(210)); ty += 44; }
   if (desc[0]) { text_draw_wrapped(desc, x0, ty, tw, 3, F_SMALL, 400, WHITE_A(195), 0, ALIGN_START, 30); ty += 3 * 30 + 6; }
   float ry0 = y + hd; gfx_rect(x0 - 8, ry0 - 9, tw + 16, 1, WHITE_A(22)); mv.max = M.n * rowH - list; if (mv.max < 0) mv.max = 0; ph_drag(0, ry0, SB_W, list, &mv, 1); scroll_tick(&mv); gfx_clip_push(0, ry0, SB_W, list + 4); float ry = ry0 - mv.pos;
-  for (int i = 0; i < M.n; i++, ry += rowH) { { float pk = press_hv(24, ry, SB_W - 48, rowH); if (pk > 0) gfx_rrect(24, ry + 2, SB_W - 48, rowH - 4, 20, WHITE_A((int)(18 * pk))); }
+  for (int i = 0; i < M.n; i++, ry += rowH) {
+    if (M.a[i].what == A_MARKS) { marks_row(ry, rowH, ry0, list); continue; }
+    { float pk = press_hv(24, ry, SB_W - 48, rowH); if (pk > 0) gfx_rrect(24, ry + 2, SB_W - 48, rowH - 4, 20, WHITE_A((int)(18 * pk))); }
     text_draw(M.a[i].label, x0, ry + rowH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 600, TXT, 0, tw - 60, ALIGN_START); icon_draw(M.a[i].icon, x0 + tw - 40, ry + rowH / 2 - 20, 40, WHITE_A(230)); /* (iPadOS: the name, its sign at the right) */
     if (ry + rowH > ry0 && ry < ry0 + list) hit_act(24, ry < ry0 ? ry0 : ry, SB_W - 48, ry < ry0 ? rowH - (ry0 - ry) : rowH, m_act, i, 0); }
   gfx_clip_pop(); }

@@ -53,7 +53,7 @@ void phone_out(void (*draw)(void), float k); /* a page leaving by Back (its Scre
 extern Scr phonePrevScr;             /* the screen before the one being entered */
 
 /* ---- scrolling and pressing ---- */
-typedef struct { float pos, vel, max; int drag, free; int toTop; float from, to; double at; int stopTop; float wq, wv; double wAt; int wn; } Scroll; /* wq: what a wheel or a trackpad still has to move it (eased in), wv its speed, wAt its last turn, wn turns in a row */ /* stopTop: never pulled past its top (Home: nothing above its picture) */   /* toTop: gliding to a place (its top: the tab tapped again; a category picked) */
+typedef struct { float pos, vel, max; int drag, free; int toTop; float from, to; double at; int stopTop; float wq, wv; double wAt; int wn; float wRaw; } Scroll; /* wq: what a wheel or a trackpad still has to move it (eased in), wv its speed, wAt its last turn, wn turns in a row */ /* stopTop: never pulled past its top (Home: nothing above its picture) */   /* toTop: gliding to a place (its top: the tab tapped again; a category picked) */
 void scroll_top(Scroll *s);
 void scroll_to(Scroll *s, float to);   /* free: no resistance past the ends (a sheet pulled down) */
 void ph_drag(float x, float y, float w, float h, Scroll *s, int axis);

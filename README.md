@@ -6,63 +6,122 @@
   <img src="docs/platform-ios.svg" height="72" alt="Apple" align="middle">
 </p>
 
-<h1 align="center">Stremio Origin for iPhone and iPad</h1>
+<h1 align="center">Stremio Origin for macOS</h1>
 
-<p align="center">A native app for Stremio addons, written in C.</p>
+<p align="center">A native macOS port of Stremio Origin, written in C and Objective-C.</p>
 
-<p align="center"><em>Stremio™ is a trademark of its owner. Stremio Origin is independent and unofficial, and is not affiliated with, endorsed by or sponsored by Stremio. Apple, iPhone and iPad are trademarks of their owner; its logo only shows which platform this is for.</em></p>
+<p align="center"><em>Stremio™ is a trademark of its owner. Stremio Origin is independent and unofficial, and is not affiliated with, endorsed by or sponsored by Stremio. Apple and macOS are trademarks of Apple Inc.; the Apple logo only shows which platform this is for. This is a modified macOS port based on upstream <a href="https://github.com/stremio-origin/ios">stremio-origin/ios</a> (v1.2.2), updated December 2026 under GPL-3.0.</em></p>
 
 <p align="center">You bring your own Stremio account and your own addons. The app ships empty and plays only the stream links your addons return.</p>
 
 ## Features
-- Home, Discover, Library and Search, with the addons from your Stremio account
-- Profiles: up to five people per account, with faces and an optional lock. They follow your Stremio account, and addons can be on or off per profile
-- Taste: Love, Like or Not for me, and a For you row on Home
-- Made for iPad too: a floating tab bar and a sidebar, Settings in two panes, Split View, Slide Over and Stage Manager, a second window for the film, an external display, trackpad and keyboard shortcuts
-- Picture in picture when you leave the app, and AirPlay
-- Plays with iOS's own player where it can, so HDR10 and Dolby Vision show as the film has them; DTS and TrueHD sound is decoded in the app, lossless
-- Seek previews: a picture of the film on the seek bar, for debrid and direct links
-- Styled subtitles as the film made them, with fonts (Arabic too), size up to 300%, colour, position and sync; a format tag on every track (ASS, PGS, VobSub); picture subtitles drawn by the app
+- Home, Library, Downloads and Search, with the addons from your Stremio account
+- Profiles: up to five people per account, with avatars and an optional PIN lock; addons can be toggled per profile, and local-network profile sync works with Stremio Origin on TV via Cast to TV
+- Taste: Love, Like or Not for me, and a **For you** row on Home
+- Native desktop navigation with hover highlights, pointing-hand cursors, right-click context menus, and keyboard shortcuts
+- Self-contained `libmpv` OpenGL FBO video player with VideoToolbox hardware decoding (MKV, MP4, MOV, WebM, HLS, Live TV, torrents, 10-bit HEVC, HDR10/HLG, AV1, DTS, TrueHD, AC3/E-AC3, FLAC, Opus) and built-in `AVFoundation` fallback
+- Seek previews: thumbnail frame previews on the seek bar for debrid and direct links
+- Styled subtitles as the film made them, with fonts (Arabic too), size up to 300%, colour, position and sync; format tags on every track (`ASS`, `PGS`, `VobSub`); picture subtitles rendered in-app
 - Trakt: link with a code, scrobbling, rows on Home, watched marks and Continue Watching from Trakt
-- The best stream picked in one press, a sources tray with a tab for each addon, and speed from 0.5× to 2×
-- Downloads to watch offline: torrents and direct links, a whole season at once, kept in the app and visible in the Files app, and watchable while still downloading
-- Cast to a TV running Stremio Origin, or pair with an Android TV: the TV plays and the iPhone is the full remote, with a lock-screen card
+- Best-stream auto-pick, a sources tray with a tab for each addon, and playback speed from 0.5× to 2×
+- Offline downloads: torrents and direct links, whole seasons at once, watchable while still downloading, with a native macOS folder picker
+- Cast to a TV running Stremio Origin, or pair with an Android TV: the TV plays and your Mac acts as the remote
 - Torrents through a bundled engine, for playing and for downloads
-- Open a stream in VLC, Infuse, Outplayer, nPlayer, VidHub or SenPlayer if you have one
-- iOS's own keyboard and paste, haptics, the Dynamic Island, and 120 Hz on ProMotion screens
+- Open a stream in IINA, VLC, Infuse, mpv, Movist Pro, Elmedia Player or QuickTime Player
 - Live TV and sports from your addons, collections in order, skip intro and recap, and a next-episode card
-- 28 languages, Arabic included (right to left); updates and Share logs from the app
+- 28 languages, Arabic included (right to left); Share logs from the app
+
+## macOS Port Changes & Desktop Features
+- **Native macOS AppKit shell**: Signed `.app` bundle (`Stremio Origin.app`) with custom macOS icon, dark translucent titlebar, Retina HiDPI scaling, remembered window size, native menu bar, and native full screen (`Ctrl+Cmd+F` or the in-player fullscreen button).
+- **Self-contained bundle (zero Homebrew runtime dependencies)**: `tools/macos/bundle-dylibs.py` recursively bundles `libSDL2`, `libSDL3`, `libmpv`, FFmpeg, and all transitive `.dylib`s into `Contents/Frameworks/` with rewritten `@loader_path` install names and `vtool` deployment targets lowered to macOS `12.0` (`minos`), so the app runs out of the box on friends' Macs without Homebrew installed.
+- **Pointer-first UI & player controls**: Always-visible pointer while browsing (auto-hides only during idle fullscreen/video playback), hover animations and pointing-hand cursors, right-click context menus (including the **Love / Like / Not for me** Taste marks row), plus a top-left Back button and bottom-right Fullscreen toggle in the player replacing touch-only swipe-to-close.
+- **Smooth macOS trackpad & mouse scrolling**: Native AppKit/SDL3 trackpad momentum scrolling (`SDL_MAC_SCROLL_MOMENTUM`) with gesture axis locking, clamped short-page scroll bounds (fixing Library flicker), ProMotion-friendly frame pacing, and expanded macOS image cache/upload budgets (`256 MB` cache / `4 MB` per frame).
+- **Interactive Home hero spotlight**: Switch spotlight cards using two-finger horizontal trackpad swipes, horizontal / `Shift`+mouse wheel scrolling, click-and-drag with edge wrap-around, clickable pagination dots, or the `<` / `>` buttons beside the dots—while preserving 5-second auto-rotation.
+- **Desktop profile editing & Taste fixes**: Full macOS keyboard editing (`Backspace` / `Return` / `Esc`) for profile names, clickable 2-step Delete confirmation (`Delete` → `Click again to delete`, alongside 1.4 s hold-to-delete), and catalog-based **For you** fallback recommendations when built without a private TMDB key.
+- **macOS system integration**: Display sleep prevention during playback (`IOPMAssertionCreateWithName`), macOS Now Playing & media key controls (`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`), and native folder selection (`NSOpenPanel`).
+
+## Keyboard & Pointer Shortcuts
+| Action | Shortcut / Input |
+|---|---|
+| Home / Library / Downloads | `Cmd+1` / `Cmd+2` / `Cmd+3` |
+| Search | `Cmd+F` |
+| Settings | `Cmd+,` |
+| Close sheet / Go back | `Cmd+W` or `Esc` |
+| Native Full Screen | `Ctrl+Cmd+F` (or `F` / bottom-right button in player) |
+| Quit | `Cmd+Q` |
+| Play / Pause | `Space` or `K` |
+| Seek ±10s / ±60s | `Left` / `Right` (`Shift+Left` / `Shift+Right` for ±60s) |
+| Volume / Mute | `Up` / `Down`, `M` |
+| Subtitles / Toggle OSD | `C` / `I` |
+| Horizontal scroll / Carousel | Trackpad two-finger swipe or `Shift` + Scroll wheel |
+| Card options menu | Right-click (or `Ctrl` + Click) |
 
 ## Install
-Install the `.ipa` from [Releases](https://github.com/stremio-origin/ios/releases) with Sideloadly, AltStore or SideStore. [Step by step](docs/install.md).
+1. Download the `.dmg` (`Stremio-Origin-1.2.2-macos-arm64.dmg`, formatted as HFS+ for broad macOS compatibility) or `.zip` from [Releases](../../releases).
+2. Drag **Stremio Origin.app** into your **Applications** folder.
+3. Because the release is ad-hoc signed rather than Apple-notarized, on first launch macOS Gatekeeper may ask to confirm:
+   - Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**, **or**
+   - Run in Terminal:
+     ```bash
+     xattr -cr "/Applications/Stremio Origin.app"
+     ```
+
+## Building from Source
+### Requirements
+- macOS 12.0 or later (Apple Silicon `arm64`)
+- Xcode Command Line Tools (`clang`, `sips`, `vtool`, `codesign`)
+- Homebrew dependencies for building:
+  ```bash
+  brew install sdl2 mpv ffmpeg
+  ```
+
+### Build Commands
+```bash
+# Build Stremio Origin.app (self-contained with bundled dylibs)
+tools/macos/build.sh
+
+# Build and launch immediately
+tools/macos/build.sh --run
+
+# Build .app and package distributable HFS+ .dmg and .zip
+tools/macos/build.sh --dmg
+```
+Outputs are placed in `build/macos/`:
+- `build/macos/Stremio Origin.app`
+- `build/macos/Stremio-Origin-<version>-macos-arm64.dmg`
+- `build/macos/Stremio-Origin-<version>-macos-arm64.zip`
+
+> **Optional private keys**: Like upstream, open-source builds ship with `SBX_GEN == 0` and no bundled TMDB/Trakt keys (see [NOTICE-keys.md](NOTICE-keys.md)). You can optionally configure your own `TMDB_API_KEY`, `TRAKT_CLIENT_ID`, or a custom 64-hex-char `SBX_G1` encryption key in `~/origin-build/keys.env` before building.
 
 ## Compatibility
-iOS and iPadOS 15 or later, on iPhone and iPad. Developed and tested on an iPhone running iOS 18. The iPhone Duo and other foldables are not supported for now. [More](docs/compatibility.md).
+macOS 12.0 (Monterey) or later on Apple Silicon (`arm64`), tested up through macOS 26.x and 27.x. See [docs/macos.md](docs/macos.md) for technical details.
 
 ## Privacy
-- Sign-in goes directly to Stremio. Your account stays on the iPhone.
-- A short, scrubbed device report goes out once a day, and crash reports when the app crashes, so problems can be fixed per device. One switch turns them off: Settings > About. Never titles, links or accounts. [More](https://stremioorigin.com/privacy/)
-- Share logs are sent only when you press Share logs.
+- Sign-in goes directly to Stremio. Your account stays on your Mac.
+- One switch in **Settings → About** controls optional scrubbed device/crash diagnostics. Never titles, links or accounts.
+- Share logs are sent only when you press **Share logs**.
 - Casting talks only to TVs on your own network.
 
 ## Trakt
-Trakt is optional. You link it with a code and the sign-in stays on the iPhone. While it is linked, what you watch is added to your Trakt history. The app also reads your Trakt name and stats, history, watchlist, recommendations, watched marks and paused positions, only to show them in the app. Unlink any time: Settings > Trakt > Disconnect Trakt.
+Trakt is optional. You link it with a code and the sign-in stays on your Mac. While it is linked, what you watch is added to your Trakt history, and the app reads your Trakt name, stats, history, watchlist, recommendations, watched marks and paused positions to show them in the app. Unlink any time: **Settings → Trakt → Disconnect Trakt**.
 
 Stremio Origin uses Trakt but is not endorsed or certified by Trakt.
 
-## Support
-- <img src="docs/heart.svg" height="18" align="top"> Support the project / Request a feature: [Ko-fi](https://ko-fi.com/simussu) <img src="docs/heart.svg" height="18" align="top">
-- <img src="docs/discord.svg" height="18" align="top"> [Discord](https://discord.gg/SJEtyV3kW6)
-- Report bugs/issues: [stremio-origin/ios/issues](https://github.com/stremio-origin/ios/issues)
+## Support & Bug Reports
+- **macOS port bugs & issues**: Please open an issue in [this repository's Issues](../../issues) — **do not** report macOS-specific bugs to the upstream `stremio-origin/ios` issue tracker.
+- **Support the original Stremio Origin project**:
+  - <img src="docs/heart.svg" height="18" align="top"> Original author: [Ko-fi](https://ko-fi.com/simussu) <img src="docs/heart.svg" height="18" align="top">
+  - <img src="docs/discord.svg" height="18" align="top"> Upstream community: [Discord](https://discord.gg/SJEtyV3kW6)
 
 ## Credits
-- Interface sounds: [Interface Sounds](https://kenney.nl/assets/interface-sounds) by Kenney (CC0).
-- The glass look: [liquid-glass-react](https://github.com/rdev/liquid-glass-react) by rdev; the app ships a modified version.
-- Torrents: [Nuvio Engine](https://github.com/NuvioMedia/nuvio-engine) (GPL-3.0); the app ships a modified version.
-- Country flags: [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc. and other contributors (CC-BY 4.0).
-- Video: libVLC (LGPL-2.1 or later). Downloads: Gopeed's HTTP downloader (GPL-3.0). The full list is in `third_party/licenses/README.txt`.
+- Upstream iOS/tvOS project: [stremio-origin/ios](https://github.com/stremio-origin/ios)
+- Interface sounds: [Interface Sounds](https://kenney.nl/assets/interface-sounds) by Kenney (CC0)
+- Glass styling: [liquid-glass-react](https://github.com/rdev/liquid-glass-react) by rdev (modified version)
+- Torrents: [Nuvio Engine](https://github.com/NuvioMedia/nuvio-engine) (GPL-3.0, modified version)
+- Country flags: [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc. and contributors (CC-BY 4.0)
+- Video & system libraries: `libmpv` (LGPL-2.1+ / GPL-2.0+), FFmpeg, SDL2 / SDL3, and bundled dependencies listed in [third_party/licenses/README.txt](third_party/licenses/README.txt)
 
 ## Licence
-GPL-3.0, see [LICENSE](LICENSE). Third-party components and their licences: [third_party/licenses/README.txt](third_party/licenses/README.txt).
+GPL-3.0, see [LICENSE](LICENSE). This repository is a modified macOS port of [stremio-origin/ios](https://github.com/stremio-origin/ios) distributed under the same GPL-3.0 licence. Third-party components and their licences are documented in [third_party/licenses/README.txt](third_party/licenses/README.txt).
 
 Provided as is, for personal use on devices you own.

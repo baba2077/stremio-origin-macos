@@ -34,7 +34,19 @@ int ph_tablet_seen(void) { static int seen; if (ph_tablet()) seen = 1; return se
 float ph_tk(void) { return 1; } /* (a tablet upright: its units grow as they do sideways now (phone_layout), so its cards and rows need no growing of their own) */
 __attribute__((weak)) int pplat_tablet_device(void) { return -1; } /* (a platform that can't say what it is: the size decides) */
 __attribute__((weak)) int pplat_ipad(void) { return 0; } /* (an iPad itself, never a size: Android's tablets keep the phone's words) */
-const char *ph_td(const char *phone, const char *ipad) { return pplat_ipad() ? T(ipad) : T(phone); }
+const char *ph_td(const char *phone, const char *ipad) {
+#ifdef SB_MACOS
+  const char *s = T(ipad);
+  const char *p = strstr(s, "iPad");
+  if (!p) return s;
+  static char bufs[4][256]; static int bi;
+  char *dst = bufs[bi++ & 3]; size_t pre = (size_t)(p - s); if (pre > 240) pre = 240;
+  snprintf(dst, 256, "%.*sMac%s", (int)pre, s, p + 4);
+  return dst;
+#else
+  return pplat_ipad() ? T(ipad) : T(phone);
+#endif
+}
 static int padPl; /* the player on a tablet (an iPad): not turned, its own size of things (decided in phone_layout) */
 static int pad_dev(int dw, int dh) { if (tab_off()) return 0; int t = pplat_tablet_device(); if (t >= 0) return t; float d = pplat_density(); if (d <= 0) d = 1; return fminf(dw, dh) / d >= 600; } /* the device (an iPad in any window: Split View, Slide Over, Stage Manager), else the screen's short side */
 int ph_player_pad(void) { return phPlayerLayout && padPl; } /* the player is up on a tablet: upright as sideways, its controls a sensible size for the screen */
@@ -174,7 +186,13 @@ static void finger_in(const SDL_Event *e) { { extern void app_touch(void); app_t
   if (ph_rtl_mirror()) x = SB_W - x; /* (right to left: the pages are drawn mirrored, the finger is read the same way) */
   if (e->type == SDL_FINGERDOWN) { if (F.down) return; pressStale = 0; pressR.w = 0; pressNow.w = 0; pressFrame = -1; dragFadeOn = 0; memset(&F, 0, sizeof F); F.down = 1; F.x0 = F.x = F.lx = x; F.y0 = F.y = F.ly = y; F.t0 = app_now(); F.lt = now;
     if (player_shown() && app_overlay != &sheetHost) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); F.down = 0; return; } /* the player has its own touch (src/phone/player_phone.c) */
-    { extern int app_can_back(void); F.edge = !sheet && !app_overlay && !sideShown && !backGoing && app_can_back() && SCR != SCR_HOME && SCR != SCR_DISC && SCR != SCR_LIB && SCR != SCR_LOGIN && SCR != SCR_SET; (void)ph_settings_direct; F.tabs = !sheet && !app_overlay && !sideShown && !tabGoing && strip_at(SCR) >= 0 && (ph_tablet() ? y > barBot : y < SB_H - INS_B - BAR_H - 100); /* (not on the bar or its choices) */ } /* from the left edge of an inner page: maybe a swipe back */
+    { extern int app_can_back(void);
+#ifdef SB_MACOS
+      F.edge = 0; F.tabs = 0; (void)ph_settings_direct; (void)app_can_back;
+#else
+      F.edge = !sheet && !app_overlay && !sideShown && !backGoing && app_can_back() && SCR != SCR_HOME && SCR != SCR_DISC && SCR != SCR_LIB && SCR != SCR_LOGIN && SCR != SCR_SET; (void)ph_settings_direct; F.tabs = !sheet && !app_overlay && !sideShown && !tabGoing && strip_at(SCR) >= 0 && (ph_tablet() ? y > barBot : y < SB_H - INS_B - BAR_H - 100); /* (not on the bar or its choices) */
+#endif
+    } /* from the left edge of an inner page: maybe a swipe back */
     { int p = cur ^ 1; for (int i = nScrub[p] - 1; i >= 0; i--) if (inside(x, y, scrubs[p][i].x, scrubs[p][i].y, scrubs[p][i].w, scrubs[p][i].h)) { F.sc = scrubs[p][i]; F.scOn = 1; F.scCell = -1; break; } } /* held on a row of choices: sliding picks */
     /* a moving list stops under the finger */
     int p = cur ^ 1; for (int i = nDrag[p] - 1; i >= (sheet ? dragFloor[p] : 0); i--) if (inside(x, y, drags[p][i].x, drags[p][i].y, drags[p][i].w, drags[p][i].h) && fabsf(drags[p][i].s->vel) > 30) { caughtVel = drags[p][i].s->vel; caughtAt = now; drags[p][i].s->vel = 0; drags[p][i].s->drag = 1; F.caught = drags[p][i].s; break; } /* (held still; which way the finger goes decides: a scroll, a page swipe, a swipe back) */
@@ -218,8 +236,13 @@ void scroll_to(Scroll *s, float to) { s->vel = 0; if (fabsf(s->pos - to) <= 0.5f
 void scroll_top(Scroll *s) { scroll_to(s, 0); }
 void scroll_tick(Scroll *s) { if (phGhost) return; float dt = phDt;
   if (s->max < 0) s->max = 0; if (s->drag) { s->toTop = 0; return; } /* (a finger takes it from there) */
+#ifdef SB_MACOS
+  if (s->wq != 0) { float st = fabsf(s->wq) < 0.5f ? s->wq : s->wq * (1 - expf(-dt * 28)); s->pos += st; s->wq -= st; s->toTop = 0; s->vel = 0; if (s->pos < 0) { s->pos = 0; s->wq = 0; } if (s->pos > s->max) { s->pos = s->max; s->wq = 0; } return; }
+  if (s->wAt > 0 && app_now() - s->wAt > 0.07) { s->wAt = 0; s->wn = 0; s->wv = 0; } /* (macOS sends native momentum phases: no delayed fake fling) */
+#else
   if (s->wq != 0) { float st = fabsf(s->wq) < 0.5f ? s->wq : s->wq * (1 - expf(-dt * 20)); s->pos += st; s->wq -= st; s->toTop = 0; s->vel = 0; if (s->pos < 0) { s->pos = 0; s->wq = 0; } if (s->pos > s->max) { s->pos = s->max; s->wq = 0; } return; } /* a wheel or two fingers on a trackpad: eased in (a mouse's notch glides, never jumps) */
   if (s->wAt > 0 && app_now() - s->wAt > 0.07) { if (s->wn >= 4 && fabsf(s->wv) > 900) s->vel = s->wv * 0.8f; s->wAt = 0; s->wn = 0; s->wv = 0; } /* fingers lifted off a trackpad still moving (a system with no glide of its own): the phone's glide carries on */
+#endif
   if (s->toTop) { float k = (float)((app_now() - s->at) / 0.5); float to = s->to > s->max ? s->max : s->to < 0 ? 0 : s->to; if (k >= 1) { s->toTop = 0; s->pos = to; } else { float e = k < 0.5f ? 4 * k * k * k : 1 - powf(-2 * k + 2, 3) / 2; s->pos = s->from + (to - s->from) * e; } s->vel = 0; return; } /* a smooth glide to a place (the top, a category), 0.5 s */
   if (fabsf(s->vel) > 8) { s->pos += s->vel * dt; s->vel *= expf(-dt * 2.1f); } else s->vel = 0; /* a long, soft glide (iOS-like) */
   if (s->stopTop && s->pos < 0) { s->pos = 0; if (s->vel < 0) s->vel = 0; } /* (a fling up to the top stops there) */
@@ -454,18 +477,35 @@ static void glass_band_(float top, float bottom) {
   int bw = W / 4 > 4 ? W / 4 : 4, bh = H / 4 > 4 ? H / 4 : 4; /* (a quarter of the screen's pixels: smooth under the glass, no blocks) */
   for (int i = 0; i < 2; i++) { if (gb[i].fbo && (gb[i].w != bw || gb[i].h != bh)) gfx_target_free(&gb[i]); if (!gb[i].fbo && !gfx_target_create(&gb[i], bw, bh)) return; }
   gfx_target_begin(&gb[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, bh * SB_W / bw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end();
+#ifdef SB_MACOS
+  static const float spread[4] = { 1.2f, 2.0f, 2.8f, 3.0f };
+  for (int i = 0; i < 4; i++) { gfx_blur_pass(&gb[1], gb[0].tex, bw, bh, 0, spread[i]); gfx_blur_pass(&gb[0], gb[1].tex, bw, bh, 1, spread[i]); }
+#else
   static const float spread[8] = { 1.0f, 1.4f, 1.8f, 2.2f, 2.6f, 3.0f, 3.0f, 3.0f }; /* (the same softness as three wide steps (2, 3.6, 5.2), made of small ones: a 9-tap pass with taps more than ~3 texels apart leaves lines and steps in the glass) */
   for (int i = 0; i < 8; i++) { gfx_blur_pass(&gb[1], gb[0].tex, bw, bh, 0, spread[i]); gfx_blur_pass(&gb[0], gb[1].tex, bw, bh, 1, spread[i]); }
+#endif
   Uint64 tqB = SDL_GetPerformanceCounter(); /* (iOS: the glass's parts timed, see below) */
 #ifdef SB_IOS
   { extern double ph_glass_a; ph_glass_a += (double)(tqB - tqA) * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
 #endif
   gmOk = 0; if (needGm && gmLight) { needGm = 0; gmLight = 0; int mw = W / 2 > 4 ? W / 2 : 4, mh = H / 2 > 4 ? H / 2 : 4; gmOk = 1; /* (the top's strip: the bar's own pixels, two pass pairs at the bar's step (its backdrop a touch crisper, never softer), the strip as short as its pills) */ /* (the top's strip, under its pills: half the pixels, two passes; a full copy of its own every frame cost the scroll its top rate) */
     for (int i = 0; i < 2; i++) { if (gm[i].fbo && (gm[i].w != mw || gm[i].h != mh)) gfx_target_free(&gm[i]); if (!gm[i].fbo && !gfx_target_create(&gm[i], mw, mh)) gmOk = 0; }
-    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end(); float sp0 = 6.0f * 1.75f * sc / 1.7f / 2.0f / 2.0f; int np = (int)ceilf(2 * sp0 * sp0 / 6.25f); if (np < 2) np = 2; if (np > 9) np = 9; float sp = sqrtf(2 * sp0 * sp0 / np); /* (half the pixels: the same blur as two wide passes, as np passes of at most ~2.5 texels: no lines) */
+    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end(); float sp0 = 6.0f * 1.75f * sc / 1.7f / 2.0f / 2.0f; int np = (int)ceilf(2 * sp0 * sp0 / 6.25f); if (np < 2) np = 2;
+#ifdef SB_MACOS
+      if (np > 3) np = 3;
+#else
+      if (np > 9) np = 9;
+#endif
+      float sp = sqrtf(2 * sp0 * sp0 / np); /* (half the pixels: the same blur as two wide passes, as np passes of at most ~2.5 texels: no lines) */
       for (int k = 0; k < np; k++) { gfx_blur_pass(&gm[1], gm[0].tex, mw, mh, 0, sp); gfx_blur_pass(&gm[0], gm[1].tex, mw, mh, 1, sp); } } }
   else if (needGm) { needGm = 0; int mw = W / 2 > 4 ? W / 2 : 4, mh = H / 2 > 4 ? H / 2 : 4; gmOk = 1; /* (two pass pairs, as the top's strip: every pill's glass the same) */ /* at the screen's own resolution: no texel ever shows through the glass */ for (int i = 0; i < 2; i++) { if (gm[i].fbo && (gm[i].w != mw || gm[i].h != mh)) gfx_target_free(&gm[i]); if (!gm[i].fbo && !gfx_target_create(&gm[i], mw, mh)) gmOk = 0; }
-    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end(); float sp0 = 6.0f * 1.75f * sc / 1.7f / 2.0f / 2.0f; int np = (int)ceilf(2 * sp0 * sp0 / 6.25f); if (np < 2) np = 2; if (np > 9) np = 9; float sp = sqrtf(2 * sp0 * sp0 / np); /* (half the pixels: the same blur as two wide passes, as np passes of at most ~2.5 texels: no lines) */ /* (the library's 6 px in screen pixels, over four passes: a 9-tap pass is about 1.7 of its steps wide; four of them smooth out its taps) */
+    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end(); float sp0 = 6.0f * 1.75f * sc / 1.7f / 2.0f / 2.0f; int np = (int)ceilf(2 * sp0 * sp0 / 6.25f); if (np < 2) np = 2;
+#ifdef SB_MACOS
+      if (np > 3) np = 3;
+#else
+      if (np > 9) np = 9;
+#endif
+      float sp = sqrtf(2 * sp0 * sp0 / np); /* (half the pixels: the same blur as two wide passes, as np passes of at most ~2.5 texels: no lines) */ /* (the library's 6 px in screen pixels, over four passes: a 9-tap pass is about 1.7 of its steps wide; four of them smooth out its taps) */
       for (int k = 0; k < np; k++) { gfx_blur_pass(&gm[1], gm[0].tex, mw, mh, 0, sp); gfx_blur_pass(&gm[0], gm[1].tex, mw, mh, 1, sp); } } }
   glassTop = top; glassH = bottom - top; glassOk = 1;
 #ifdef SB_IOS
@@ -918,7 +958,7 @@ static void ptr_finger(int type, float nx, float ny, unsigned ts) { SDL_Event f;
 int ph_pointer(float *x, float *y) { *x = PT.x; *y = PT.y; return PT.on; }
 void phone_mouse(int type, int button, float nx, float ny, unsigned ts, int ctrl) {
   float x = (ph_rtl_mirror() ? 1 - nx : nx) * SB_W, y = ny * SB_H; double now = app_now(); int film = player_shown() && app_overlay != &sheetHost;
-  if (type == 3) { if (!PT.btn) PT.on = 0; return; } /* (out of the window: nothing lit) */
+  if (type == 3) { void pplat_pointer_cursor(int hand); pplat_pointer_cursor(0); if (!PT.btn) PT.on = 0; return; } /* (out of the window: nothing lit) */
   if (type == 0) { float d = hypotf(x - PT.x, y - PT.y); PT.x = x; PT.y = y; PT.nx = nx; PT.ny = ny;
     if (d > 0.5f) { if (d > 3) kbRing = 0; PT.on = 1; PT.at = now; extern void app_touch(void); app_touch(); }
     if (PT.btn && !PT.rcUp) ptr_finger(SDL_FINGERMOTION, nx, ny, ts); /* dragged: a finger's drag */
@@ -951,8 +991,15 @@ static void ptr_tick(void) { const Hit *t = hover_live() ? hit_at(PT.x, PT.y) : 
     if (same) hovCur = hovCand; else { hovOld = hovCur; hovOldA = hovA; hovCur = hovCand; hovA = 0; } }
   else if (hovCur.w > 0) { hovOld = hovCur; hovOldA = hovA; hovCur.w = 0; hovA = 0; }
   hovCandOn = 0; if (hovCur.w > 0) hovA = fminf(1, hovA + phDt / 0.14f); hovOldA = fmaxf(0, hovOldA - phDt / 0.22f); if (hovOldA <= 0) hovOld.w = 0;
+  { void pplat_pointer_cursor(int hand); int ph = hovHitOn;
+    if (player_shown() && app_overlay != &sheetHost) { extern int phone_player_hover(float x, float y); ph = phone_player_hover(PT.x, PT.y); }
+    pplat_pointer_cursor(hover_live() && ph); }
   { void pplat_pointer_hide(int hide); static int was; int hide = 0; if (player_shown()) { extern int phone_player_pointer_hidden(void); hide = phone_player_pointer_hidden(); } if (hide != was) { was = hide; pplat_pointer_hide(hide); fprintf(stderr, "[pointer] %s\n", hide ? "hidden over the film" : "shown"); } } } /* (iOS's own pointer: away only over a film playing with its controls away) */
 __attribute__((weak)) void pplat_pointer_hide(int hide) { (void)hide; }
+__attribute__((weak)) void pplat_pointer_cursor(int hand) { (void)hand; }
+__attribute__((weak)) int pplat_wheel_precise(void) { return 0; }
+__attribute__((weak)) int pplat_wheel_phase(void)   { return 0; }
+__attribute__((weak)) unsigned pplat_wheel_seq(void) { return 0; }
 /* the wheel, two fingers on a trackpad: what is under the pointer moves (the innermost list that goes that way; a sheet
    up, only its own), eased in; a mouse's notch a step, a trackpad's stream as it comes, its glide after it (the Mac's
    own momentum comes as more of the stream) */
@@ -965,6 +1012,41 @@ void phone_wheel(float nx, float ny, float dx, float dy, int shift) {
   float x = (ph_rtl_mirror() ? 1 - nx : nx) * SB_W, y = ny * SB_H; double now = app_now(); PT.x = x; PT.y = y; PT.nx = nx; PT.ny = ny; PT.on = 1; PT.at = now; kbRing = 0;
   if (player_shown() && app_overlay != &sheetHost) return; if (F.down) return; /* (a finger or a drag has the page) */
   if (shift && dx == 0) { dx = -dy; dy = 0; } /* shift + the wheel: sideways (a row) */
+#ifdef SB_MACOS
+  int precise = pplat_wheel_precise(), phase = pplat_wheel_phase();
+  unsigned seq = pplat_wheel_seq();
+  static int lockAxis = -1; static double lockAt; static unsigned lastSeq = 0;
+  if (!precise || phase == 1 || seq != lastSeq || now - lockAt > 0.18) { lockAxis = -1; lastSeq = seq; }
+  int axis;
+  if (precise && (fabsf(dx) > 1e-4f || fabsf(dy) > 1e-4f)) {
+    if (lockAxis < 0) lockAxis = fabsf(dx) > fabsf(dy) * 1.15f ? 0 : 1;
+    axis = lockAxis;
+    lockAt = now;
+  } else {
+    axis = fabsf(dx) > fabsf(dy) ? 0 : 1;
+  }
+  static double lastAt;
+  int notch = !precise && ((fabsf(dy) >= 1 && fabsf(dy - roundf(dy)) < 1e-4f && dx == 0) || (fabsf(dx) >= 1 && fabsf(dx - roundf(dx)) < 1e-4f && dy == 0));
+  if (now - lastAt < 0.05) notch = 0;
+  lastAt = now;
+  float u = pplat_density() / (pxPerUnit > 0 ? pxPerUnit : 1), k = (notch ? 7 : 1) * WHEEL_PT * u;
+  float d = axis ? -dy * k : dx * k; if (d == 0) return;
+  Scroll *s = NULL; int sAxis = axis;
+  for (int pass = 0; pass < 2 && !s; pass++) for (int i = nDrag[cur] - 1; i >= (sheet ? dragFloor[cur] : 0); i--) { DragR *r = &drags[cur][i]; if (r->pull || r->s->free || !inside(x, y, r->x, r->y, r->w, r->h)) continue;
+    if (pass == 0 ? r->axis == axis : (axis == 1 && r->axis == 0 && r->s->max > 0)) { s = r->s; sAxis = r->axis; break; } }
+  if (!s) return; if (sAxis == 0 && app_rtl()) d = -d;
+  s->wRaw += d;
+  float smax = s->max > 0 ? s->max : 0;
+  if (precise) {
+    if (phase == 1) { s->vel = 0; s->wq = 0; s->toTop = 0; s->wAt = 0; s->wn = 0; s->wv = 0; }
+    if (smax <= 0) { s->wq = 0; s->vel = 0; return; }
+    float to = clampf(s->pos + d, 0, smax);
+    s->pos = to; s->wq = 0; s->vel = 0; s->toTop = 0; s->wAt = 0; s->wn = 0; s->wv = 0;
+    return;
+  }
+  float to = clampf(s->pos + s->wq + d, 0, smax); d = to - s->pos - s->wq; if (fabsf(d) < 0.01f) return;
+  s->wq += d; s->vel = 0; s->toTop = 0;
+#else
   static double lastAt; int notch = (fabsf(dy) >= 1 && fabsf(dy - roundf(dy)) < 1e-4f && dx == 0) || (fabsf(dx) >= 1 && fabsf(dx - roundf(dx)) < 1e-4f && dy == 0); if (now - lastAt < 0.05) notch = 0; lastAt = now; /* (a mouse's click of the wheel: whole steps, apart) */
   float u = pplat_density() / (pxPerUnit > 0 ? pxPerUnit : 1), k = (notch ? 7 : 1) * WHEEL_PT * u; /* (points into units) */
   int axis = fabsf(dx) > fabsf(dy) ? 0 : 1; float d = axis ? -dy * k : dx * k; if (d == 0) return;
@@ -972,9 +1054,13 @@ void phone_wheel(float nx, float ny, float dx, float dy, int shift) {
   for (int pass = 0; pass < 2 && !s; pass++) for (int i = nDrag[cur] - 1; i >= (sheet ? dragFloor[cur] : 0); i--) { DragR *r = &drags[cur][i]; if (r->pull || r->s->free || !inside(x, y, r->x, r->y, r->w, r->h)) continue;
     if (pass == 0 ? r->axis == axis : (axis == 1 && r->axis == 0 && r->s->max > 0)) { s = r->s; sAxis = r->axis; break; } } /* (a plain wheel over a list that only goes sideways: it moves that) */
   if (!s) return; if (sAxis == 0 && app_rtl()) d = -d;
-  float to = clampf(s->pos + s->wq + d, 0, s->max); d = to - s->pos - s->wq; if (fabsf(d) < 0.01f) return;
+  s->wRaw += d;
+  float smax = s->max > 0 ? s->max : 0;
+  float to = clampf(s->pos + s->wq + d, 0, smax); d = to - s->pos - s->wq; if (fabsf(d) < 0.01f) return;
   double gap = s->wAt > 0 ? now - s->wAt : 1; s->wn = gap < 0.07 ? s->wn + 1 : 1; float v = gap > 0.002 && gap < 0.07 ? (float)(d / gap) : 0; s->wv = s->wn > 1 ? s->wv * 0.5f + v * 0.5f : 0; s->wAt = now;
-  s->wq += d; s->vel = 0; s->toTop = 0; }
+  s->wq += d; s->vel = 0; s->toTop = 0;
+#endif
+}
 
 /* ---- a hardware keyboard (an iPad's, the Mac preview's): the app's shortcuts (⌘F search, ⌘1-4 the places, ⌘,
    Settings, ⌘W closes, Esc goes back), the player's own keys (player_phone.c), and a focus ring the arrows and Tab
@@ -1037,6 +1123,11 @@ static void key_back(void) { /* Esc: what is open closes, else one step back (Ho
   app_key(K_BACK, 1, 0); app_key(K_BACK, 0, 0); }
 static int key_down(SDL_Keycode sy, int cmd, int sh, int other, int rep) {
   extern Screen searchLayer; int film = player_shown() && app_overlay != &sheetHost, edit = ph_editing(), app = SCR != SCR_LOGIN && app_splash_done && (!app_overlay || app_overlay == &sheetHost || app_overlay == &searchLayer); /* (Who's watching, the sign-in: no places to go to) */
+#ifdef SB_MACOS
+  if (cmd && sy == SDLK_q && !rep) { app_quit(); return 1; }
+  if (cmd && other && sy == SDLK_f && !rep) { extern void macos_toggle_fullscreen(void); macos_toggle_fullscreen(); return 1; }
+#endif
+  if (cmd && edit && (sy == SDLK_a || sy == SDLK_c || sy == SDLK_x || sy == SDLK_v)) { extern int ted_cmd(SDL_Keycode); if (ted_cmd(sy)) return 1; }
   if (cmd) { if (sy == SDLK_w) { if (rep) return 1; if (film) { extern void player_back(void); extern void phone_player_panel_close(void); phone_player_panel_close(); player_back(); return 1; } /* ⌘W: the film, the sheet, the search, the page closes */
       if (sideOpen) side_close(0, 0); else if (qpOpen) qp_close(0, 0); else if (sheet) ph_sheet_close(); else if (ph_search_on()) ph_search_close(); else if (app_overlay || app_can_back()) key_back(); return 1; }
     if (film || !app || rep) return sy == SDLK_f || sy == SDLK_COMMA || (sy >= SDLK_1 && sy <= SDLK_4); /* (the film first: the places wait) */
@@ -1047,7 +1138,7 @@ static int key_down(SDL_Keycode sy, int cmd, int sh, int other, int rep) {
   if (film) { extern int phone_player_hwkey(int sym, int shift); if (sy == SDLK_ESCAPE) { if (!rep) { app_key(K_BACK, 1, 0); app_key(K_BACK, 0, 0); } return 1; } return phone_player_hwkey((int)sy, sh); } /* (Esc: a panel, then the film) */
   if (edit || other) return 0; /* typing in a field: its own keys (the arrows its caret, Return, Esc) */
   if (sy == SDLK_ESCAPE) {
-#ifdef SB_MAC
+#if defined(SB_MAC) && !defined(SB_MACOS)
     if (SCR == SCR_LOGIN) return 0; /* (the preview: Esc on the sign-in ends it, as before) */
 #endif
     if (!rep) key_back(); return 1; }

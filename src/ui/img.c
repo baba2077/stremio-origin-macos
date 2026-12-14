@@ -111,6 +111,8 @@ static Img *done_pop(void) { /* the same order as the loading: a backdrop first,
   Img *im = *pp; if (im) { *pp = im->dnext; im->dnext = NULL; im->inDone = 0; dn--; } return im; }
 #if defined(SB_WEBOS) || defined(SB_TIZEN) /* (the TVs) */
 static long usedBytes, budgetBytes = 40L * 1024 * 1024; /* the TVs have little memory to spare */
+#elif defined(SB_MACOS)
+static long usedBytes, budgetBytes = 256L * 1024 * 1024;
 #else
 static long usedBytes, budgetBytes = 96L * 1024 * 1024;
 #endif
@@ -399,10 +401,16 @@ int img_loaded(const char *url) { Img *im = find(url, fnv(url)); return im && im
    only shown once complete */
 #if defined(SB_TIZEN)
 #define UP_BUDGET (1024L * 1024) /* a Samsung's Mali takes ~170 KB a millisecond (measured on a Tizen 5.5 set): ~6 ms a frame */
+#elif defined(SB_MACOS)
+#define UP_BUDGET (4096L * 1024)
 #else
 #define UP_BUDGET (320L * 1024) /* this TV converts ~100 KB a millisecond for its GPU: ~3 ms a frame */
 #endif
+#ifdef SB_MACOS
+#define UP_URGENT (4096L * 1024)
+#else
 #define UP_URGENT (768L * 1024) /* a backdrop: in a few frames, as before (its fade waits for the whole picture) */
+#endif
 static int upLog = -1; /* SB_UPLOG: each upload's size and time (development) */
 static void up_log(const char *what, long bytes, Uint64 t0) { if (upLog < 0) upLog = getenv("SB_UPLOG") != NULL; if (!upLog) return; double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency(); fprintf(stderr, "[up] %s %ld KB %.1f ms\n", what, bytes / 1024, ms); }
 static Img *upCur;
@@ -421,8 +429,13 @@ void img_pump(void) {
   extern float app_idle(void); long BUD = app_idle() > 0.4f ? UP_BUDGET * 5 / 2 : UP_BUDGET;
   if (upCur) { if (!upCur->wantTex) { gfx_tex_recycle(upCur->upTex, upCur->pw, upCur->ph, upCur->pch, 1); upCur->upTex = 0; free(upCur->px); upCur->px = NULL; upCur->state = 0; upCur = NULL; } else { sent += up_band(upCur, upCur->urgent ? UP_URGENT : UP_BUDGET); if (upCur) return; } }
   Uint64 t0 = SDL_GetPerformanceCounter(); double hz = (double)SDL_GetPerformanceFrequency();
+#ifdef SB_MACOS
+  for (int n = 0; n < 16 && sent < BUD; n++) {
+    if (sent && (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / hz > 4.0) return;
+#else
   for (int n = 0; n < 6 && sent < BUD; n++) {
     if (sent && (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / hz > (BUD > UP_BUDGET ? 8.0 : 6.0)) return; /* first uploads also allocate: time counts too */
+#endif
     pthread_mutex_lock(&mu); Img *im = done_pop(); pthread_mutex_unlock(&mu);
     if (!im) return;
     if (im->px && (im->tex || !im->wantTex)) { free(im->px); im->px = NULL; continue; } /* a reload for the colours only, or nobody draws it */
