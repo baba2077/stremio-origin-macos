@@ -384,7 +384,9 @@ static void fail(const char *t) { if (live_title() && !P.isTrailer && P.open && 
       if (strcmp(autoVid, P.vid)) { snprintf(autoVid, sizeof autoVid, "%s", P.vid); autoTries = 0; }
       if (autoTries < 3) { autoTries++; autoUrl[0] = 0; fprintf(stderr, "[best] its pick refused for its format: the next one by itself (%d)\n", autoTries); toast(t, 2600, NULL); try_next(); return; } } }
   char s[400];
-#ifdef SB_PHONE
+#ifdef SB_MACOS
+  if (P.canNext) snprintf(s, sizeof s, "%s  ·  %s", t, T("Click to try the next stream")); else snprintf(s, sizeof s, "%s", t); /* (Back and the Sources pill are there too) */
+#elif defined(SB_PHONE)
   if (P.canNext) snprintf(s, sizeof s, "%s  ·  %s", t, T("Tap to try the next stream")); else snprintf(s, sizeof s, "%s", t); /* (Back and the Sources pill are there too) */
 #else
   snprintf(s, sizeof s, "%s  ·  %s", t, P.canNext ? T("OK: try the next stream  ·  Back: close") : T("Press Back to close"));

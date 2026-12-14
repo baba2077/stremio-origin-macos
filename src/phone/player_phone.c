@@ -302,7 +302,11 @@ static void pos_card(void) {
   if (dk.v > 0.01f) gfx_ring(x, y, w, h, h / 2, 2, col_alpha(ACC2, 0.7f * dk.v));
   float cr = 44, cx = x + w - 22 - cr, cy = y + h / 2; posX = rect(cx - cr - 10, y, 2 * cr + 20, h); circle(cx, cy, cr, "ph_x", 0, NULL, 0); /* the close button on the right */
   char v[16]; snprintf(v, sizeof v, "%.0f%%", pct); text_draw(v, x + 44, cy - text_line_height(44) / 2.0f, 44, 800, WHITE_A(250), 0, 0, ALIGN_START); /* the percent, on the left */
+#ifdef SB_MACOS
+  { float mx = (x + 44 + 120 + cx - cr) / 2; const char *lb = T("Drag up or down"); float t = (float)fmod(app_now(), 1.8) / 1.8f, sw = sinf(t * 2 * (float)M_PI); /* a handle sliding up and down, and its words */
+#else
   { float mx = (x + 44 + 120 + cx - cr) / 2; const char *lb = T("Swipe up or down"); float t = (float)fmod(app_now(), 1.8) / 1.8f, sw = sinf(t * 2 * (float)M_PI); /* a finger sliding up and down, and its words */
+#endif
     float a = posSwiped ? 0.55f : 0.75f + 0.25f * sinf((float)app_now() * 3.2f); float gx2 = mx - text_width(lb, 26, 700, 0) / 2 - 46;
     gfx_rrect(gx2 - 12, cy - 30, 24, 60, 12, WHITE_A((int)(40 * a))); gfx_circle(gx2, cy + 18 * sw, 9, WHITE_A((int)(230 * a)));
     text_draw(lb, mx + 4, cy - text_line_height(26) / 2.0f, 26, 700, WHITE_A((int)(225 * a)), 0, 0, ALIGN_CENTER); }

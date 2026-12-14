@@ -481,7 +481,11 @@ static int cast_file(const char *path, const char *type, const char *id, const c
   struct stat sb; if (stat(path, &sb) || sb.st_size <= 0) { fprintf(stderr, "[cast] the download's file is gone: %s\n", path); return 0; } if (startSec < 0) startSec = lib_start(id, vid);
   if (!cast_connected()) { LFP.on = 1; snprintf(LFP.path, sizeof LFP.path, "%s", path); snprintf(LFP.type, sizeof LFP.type, "%s", type); snprintf(LFP.id, sizeof LFP.id, "%s", id); snprintf(LFP.vid, sizeof LFP.vid, "%s", vid ? vid : id); LFP.pos = startSec; free(pendingPlay); pendingPlay = NULL; cast_open(); return 1; }
   char tv[48], ip[48]; pthread_mutex_lock(&mu); snprintf(tv, sizeof tv, "%s", CX.ip); pthread_mutex_unlock(&mu);
+#ifdef SB_MACOS
+  if (!lanfile_lan_ip(tv, ip, sizeof ip)) { fprintf(stderr, "[cast] this Mac has no address on the TV's network (%s): the download not sent\n", tv); toast(T("The TV must be on the same local network"), 2800, NULL); return 0; } /* (never a link the TV could not open) */
+#else
   if (!lanfile_lan_ip(tv, ip, sizeof ip)) { fprintf(stderr, "[cast] this phone has no address on the TV's network (%s): the download not sent\n", tv); toast(T("The TV must be on the same Wi-Fi"), 2800, NULL); return 0; } /* (never a link the TV could not open) */
+#endif
   lf_end("another download"); char url[700]; if (!lanfile_start(ip, path, url, sizeof url)) { toast(T("Could not connect to the TV"), 2400, NULL); return 0; }
   memset(&LF, 0, sizeof LF); for (int k = 0; k < nsub && k < 8; k++) { char su[700]; if (subs[k] && lanfile_add(subs[k], su, sizeof su)) snprintf(LF.lang[lanfile_count() - 1], 16, "%s", langs && langs[k] ? langs[k] : ""); }
   snprintf(LF.type, sizeof LF.type, "%s", type); snprintf(LF.id, sizeof LF.id, "%s", id); snprintf(LF.vid, sizeof LF.vid, "%s", vid ? vid : id); LF.pos = startSec;

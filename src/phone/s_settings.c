@@ -159,7 +159,11 @@ static void ad_draw(float a) {
   text_draw(nm, SB_W / 2, y + 156, F_H2, 800, TXT, -0.2f, SB_W - 2 * PAD, ALIGN_CENTER); if (ver[0]) { char v[40]; snprintf(v, sizeof v, "v%s", ver); text_draw(v, SB_W / 2, y + 204, F_SMALL, 700, TXT3, 0, 0, ALIGN_CENTER); }
   float ty = y + 250; if (dl) { text_draw_wrapped(ds, SB_W / 2, ty, SB_W - 2 * PAD, 5, F_SMALL + 1, 400, TXT2, 0, ALIGN_CENTER, 31); ty += dl * 31; } ty += 30;
   grp(ty, rows); float ry = ty;
+#ifdef SB_MACOS
+  { char lb[160]; const Profile *pp = profiles_on() && profiles_count() > 1 ? profiles_get(profiles_active()) : NULL; if (pp) { char nm[64]; profiles_short(pp->name, nm, sizeof nm); snprintf(lb, sizeof lb, "%s", T1("On for {name}", "name", nm)); } else snprintf(lb, sizeof lb, "%s", T("On on this Mac")); /* (each profile its own addons: the switch says whose) */
+#else
   { char lb[160]; const Profile *pp = profiles_on() && profiles_count() > 1 ? profiles_get(profiles_active()) : NULL; if (pp) { char nm[64]; profiles_short(pp->name, nm, sizeof nm); snprintf(lb, sizeof lb, "%s", T1("On for {name}", "name", nm)); } else snprintf(lb, sizeof lb, "%s", T("On on this phone")); /* (each profile its own addons: the switch says whose) */
+#endif
     row_base(ry, NULL, 0, lb, NULL, RH); } switch_draw(gx + gw - 26 - 82, ry + RH / 2 - 23, sb_addon_on(ad)); hit_act(gx, ry, gw, RH, ad_toggle, 0, 0); ry += RH;
   if (conf[0]) { act_row(ry, "st_link", TINT_BLUE, T("Configure"), T("Opens its own page"), ad_conf, 0); ry += RH; }
   (void)n;
@@ -214,7 +218,13 @@ static const char *const RV[NREASON] = { "crash", "play", "slow", "subs", "pictu
 static const char *const RL[NREASON] = { "Crashes", "Won\xe2\x80\x99t play", "Buffering or slow", "Subtitles or audio", "Picture", "Menus or navigation", "Something else" };
 static void lg_reason(int i, int b) { (void)b; if (LG.state != 2 || i < 0 || i >= NREASON) return; pplat_haptic_k(HK_TICK, 0.6f); applog_share_about(RV[i], "settings"); LG.state = 0; LG.out[0] = 0;
   if (!applog_share_start()) { LG.state = -1; snprintf(LG.out, sizeof LG.out, "seal"); } }
-static void lg_issue(int a, int b) { (void)a; (void)b; char u[600]; snprintf(u, sizeof u, "%s?title=%s&body=Log%%20code%%3A%%20%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20", SB_ISSUES, "Issue%20from%20the%20phone", LG.out, update_current(),
+static void lg_issue(int a, int b) { (void)a; (void)b; char u[600]; snprintf(u, sizeof u, "%s?title=%s&body=Log%%20code%%3A%%20%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20", SB_ISSUES,
+#ifdef SB_MACOS
+  "Issue%20from%20macOS",
+#else
+  "Issue%20from%20the%20phone",
+#endif
+  LG.out, update_current(),
 #ifdef SB_IOS
   "iOS"
 #elif defined(SB_MACOS)
@@ -298,8 +308,23 @@ static void dlq_act(int i, int b) { (void)b; store_set("dlQuality", DLQ3[i].v); 
 static void loc_act(int i, int b) { (void)b; if (i == 1) { pplat_pick_folder(); return; } char all[2000]; pplat_dl_dirs(all, sizeof all);
   if (i == 0) store_set("dlDir", ""); else { char *c = strstr(all, "card\t"); if (c) { char *p = c + 5, *e = strchr(p, '\t'); if (e) *e = 0; store_set("dlDir", p); } } pplat_haptic(); }
 static void delall_pick(int i) { if (i == 1) { ph_dl_remove_all(); toast(T("All downloads deleted"), 1800, NULL); } }
-static void delall_act(int a, int b) { (void)a; (void)b; const char *l[2] = { T("Keep them"), T("Delete all downloads") }; choices_open(T("Delete every download from this phone?"), l, 2, 0, delall_pick); }
+static void delall_act(int a, int b) { (void)a; (void)b; const char *l[2] = { T("Keep them"), T("Delete all downloads") };
+#ifdef SB_MACOS
+  choices_open(T("Delete every download from this Mac?"), l, 2, 0, delall_pick);
+#else
+  choices_open(T("Delete every download from this phone?"), l, 2, 0, delall_pick);
+#endif
+}
 static void gb_s(double b, char *o, size_t c) { if (b >= 1e9) snprintf(o, c, "%.1f GB", b / 1e9); else snprintf(o, c, "%.0f MB", b / 1e6); }
+#ifdef SB_MACOS
+static void mac_short_path(const char *p, char *out, size_t cap) {
+  const char *h = getenv("HOME");
+  if (h && *h && !strncmp(p, h, strlen(h)) && (p[strlen(h)] == '/' || p[strlen(h)] == 0))
+    snprintf(out, cap, "~%s", p + strlen(h));
+  else
+    snprintf(out, cap, "%s", p);
+}
+#endif
 static float dl_page(float y) {
   nseg = 0; { char got[700]; int r = pplat_folder_take(got, sizeof got); if (r > 0) { store_set("dlDir", got); toast(T("Downloads go there now"), 1800, NULL); } else if (r < 0) toast(T("That folder can\xe2\x80\x99t be written to"), 2400, NULL); } /* a folder picked */
   const char *dir = store_get("dlDir", ""); char where[700]; if (*dir) snprintf(where, sizeof where, "%s", dir); else snprintf(where, sizeof where, "%s", store_data_dir());
@@ -314,7 +339,11 @@ static float dl_page(float y) {
     float by = y + 100, bh = 18; static Tween m1, m2; float f1 = tot > 0 ? (float)(mine / tot) : 0, f2 = tot > 0 ? (float)(other / tot) : 0; if (f1 > 0 && f1 < 0.012f) f1 = 0.012f;
     tween_to(&m1, f1, 0.6f, EASE_WEB); tween_to(&m2, f2, 0.6f, EASE_WEB); tween_tick(&m1, phDt); tween_tick(&m2, phDt);
     gfx_rrect(x, by, w, bh, bh / 2, WHITE_A(22)); gfx_clip_push(x, by, w, bh); gfx_rrect(x, by, w * (m1.v + m2.v) + bh, bh, bh / 2, WHITE_A(70)); gfx_rrect(x, by, w * m1.v + bh * 0.5f, bh, bh / 2, ACC2 | 0xff000000u); gfx_clip_pop();
+#ifdef SB_MACOS
+    char sh[700]; if (loc == 0) snprintf(sh, sizeof sh, "%s", T("In the app")); else mac_short_path(dir, sh, sizeof sh);
+#else
     const char *ln2 = loc == 0 ? T("In the app") : loc == 2 ? T("SD card") : dir; const char *em = strstr(ln2, "/emulated/0/"); char sh[700]; if (em) snprintf(sh, sizeof sh, "%s  \xc2\xb7  %s", T("Phone"), em + 12); else snprintf(sh, sizeof sh, "%s", ln2);
+#endif
     icon_draw("ph_down", x, by + 40, 30, TXT3); text_draw(sh, x + 40, by + 42, F_SMALL, 600, TXT3, 0, w - 40, ALIGN_START); y = grp_end(); }
   /* who chooses the stream of a download: the app (with the quality below), or the user each time (then no quality to set) */
   y += head(y, T("Quality")); grp(y, 1); sw_row(y, T("Choose the stream for me"), NULL, "dlAuto", 1); y = grp_end();
@@ -329,10 +358,17 @@ static float dl_page(float y) {
     for (int i = 0; i < 3; i++) { float x = sx + i * seg, c = cur >= 0 ? clampf(1 - fabsf(x - gq.v) / seg, 0, 1) : 0; text_draw(T(DLQ3[i].lb), x + seg / 2, sy + sh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, col_mix(WHITE_A(220), RGB(14, 12, 20), c), 0, 0, ALIGN_CENTER); hit_act(x, sy, seg, sh, dlq_act, i, 0); }
     double mb; int res, hdr; ph_dl_prefs(&mb, &res, &hdr); char ep[40], line[200], rs[24]; /* what it means: a 45-minute episode's size, the picture at most, HDR */
     if (mb > 0) { gb_s(mb * 1e6 / 8 * 45 * 60, ep, sizeof ep); } else snprintf(ep, sizeof ep, "%s", T("as big as your internet speed allows"));
+#ifdef SB_MACOS
+    snprintf(rs, sizeof rs, "%s", res == 720 ? "720p" : res == 1080 ? "1080p" : res == 2160 ? "4K" : T("this Mac\xe2\x80\x99s best"));
+    snprintf(line, sizeof line, "%s %s", T("A 45-minute episode:"), mb > 0 ? ep : T("as big as your internet speed allows"));
+    text_draw(line, sx + 8, sy + sh + 26, F_SMALL, 700, TXT, 0, sw - 16, ALIGN_START);
+    char l2[200]; snprintf(l2, sizeof l2, "%s %s  \xc2\xb7  HDR %s%s", T("Up to"), rs, hdr == 0 ? T("off") : T("when your display supports it"), cur < 0 ? "  \xc2\xb7  " : ""); if (cur < 0) { size_t L = strlen(l2); snprintf(l2 + L, sizeof l2 - L, "%s", T("your own values")); }
+#else
     snprintf(rs, sizeof rs, "%s", res == 720 ? "720p" : res == 1080 ? "1080p" : res == 2160 ? "4K" : T("the phone\xe2\x80\x99s best"));
     snprintf(line, sizeof line, "%s %s", T("A 45-minute episode:"), mb > 0 ? ep : T("as big as your internet speed allows"));
     text_draw(line, sx + 8, sy + sh + 26, F_SMALL, 700, TXT, 0, sw - 16, ALIGN_START);
     char l2[200]; snprintf(l2, sizeof l2, "%s %s  \xc2\xb7  HDR %s%s", T("Up to"), rs, hdr == 0 ? T("off") : T("when the phone shows it"), cur < 0 ? "  \xc2\xb7  " : ""); if (cur < 0) { size_t L = strlen(l2); snprintf(l2 + L, sizeof l2 - L, "%s", T("your own values")); }
+#endif
     text_draw(l2, sx + 8, sy + sh + 66, F_SMALL - 1, 600, TXT3, 0, sw - 16, ALIGN_START); y = grp_end(); }
   /* their own values */
   tween_to(&dlAdvT, dlAdv ? 1 : 0, 0.34f, EASE_WEB); tween_tick(&dlAdvT, phDt); float av = dlAdvT.v;
@@ -345,16 +381,26 @@ static float dl_page(float y) {
     gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop(); if (ak < 0.95f) hit_trim(hn);
     y = top + (y - top) * ak + (1 - ak) * 60; }
   /* the network */
+#ifdef SB_MACOS
+  y += head(y, T("Network")); grp(y, 1);
+  seg_row(y, T("At once"), "dlAtOnce", DLONCE2, N(DLONCE2), "0", 0); y = grp_end(); /* (connections: the engine's own business) */
+#else
   y += head(y, T("Network")); grp(y, 2);
   sw_row(y, T("Wi-Fi only"), NULL, "dlWifi", 0); y += RH;
   seg_row(y, T("At once"), "dlAtOnce", DLONCE2, N(DLONCE2), "0", 0); y = grp_end(); /* (connections: the engine's own business) */
+#endif
   /* how a file comes: fast (in pieces, at once) or in order (from its start: playable from the phone while it comes) */
   y += head(y, T("Mode")); grp(y, 1); seg_row(y, T("Download mode"), "dlMode", DLMODE, N(DLMODE), "fast", 0); y = grp_end();
   { int ord = !strcmp(store_get("dlMode", "fast"), "order"); int nl = text_draw_wrapped(ord ? T("Watch while it downloads.") : T("Quickest. Watching before it finishes plays online."), PAD + 12, y - 16, SB_W - 2 * PAD - 24, 3, F_SMALL, 500, TXT3, 0, ALIGN_START, 30); y += nl * 30 + 10; }
   /* where: one of them lit */
   y += head(y, T("Location")); int rows = card[0] ? 3 : 2; grp(y, rows);
+#ifdef SB_MACOS
+  for (int i = 0; i < rows; i++) { const char *lb = i == 0 ? T("In the app") : i == 1 ? T("A folder on this Mac") : T("External drive"); char sub[700] = "";
+    if (i == 1) { if (loc == 1) mac_short_path(dir, sub, sizeof sub); else snprintf(sub, sizeof sub, "%s", T("Choose a folder")); }
+#else
   for (int i = 0; i < rows; i++) { const char *lb = i == 0 ? T("In the app") : i == 1 ? T("A folder on the phone") : T("SD card"); char sub[700] = "";
     if (i == 1) { const char *em = loc == 1 ? strstr(dir, "/emulated/0/") : NULL; if (loc == 1) snprintf(sub, sizeof sub, "%s", em ? em + 12 : dir); else snprintf(sub, sizeof sub, "%s", T("Choose a folder")); }
+#endif
     rres = 90; row_base(y, i == 0 ? "st_about" : i == 1 ? "lib_sort" : "ph_down", TINT_GREY, lb, NULL, RH);
     if (sub[0]) { text_draw(sub, gx + gw - 26 - 60, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 600, i == loc ? ACC2 : TXT3, 0, gw * 0.42f, ALIGN_END); }
     float cx = gx + gw - 26 - 18, cy = y + RH / 2; gfx_ring(cx - 15, cy - 15, 30, 30, 15, 2, i == loc ? ACC2 : WHITE_A(70)); if (i == loc) gfx_circle(cx, cy, 8, ACC2 | 0xff000000u);
@@ -713,7 +759,11 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       tween_to(&tsub, pvt ? 1 : 0, 0.36f, EASE_WEB); tween_tick(&tsub, phDt); tween_to(&tlim, limOn ? 1 : 0, 0.34f, EASE_WEB); tween_tick(&tlim, phDt);
       const float SRH = RH * 0.84f, subX = PAD + 44 + 30; const char *limT = T("Slower than debrid, up to 500 MB extra per stream.");
       float limW = SB_W - PAD - 26 - subX, subH = pv ? SRH * tsub.v : 0, limH = pv && tlim.v > 0.005f ? (text_wrap_count(limT, limW, 3, F_SMALL - 2, 500, 0) * 28 + 16) * tlim.v * tsub.v : 0;
+#ifdef SB_MACOS
+      const char *dataT = T("Fetches extra keyframe data while streaming."); float dataH = pv && tsub.v > 0.005f ? (text_wrap_count(dataT, SB_W - 2 * PAD - 52, 2, F_SMALL - 2, 500, 0) * 28 + 6) * tsub.v : 0; /* (said under Previews while on: the data it takes) */
+#else
       const char *dataT = T("Uses more data, on mobile data too."); float dataH = pv && tsub.v > 0.005f ? (text_wrap_count(dataT, SB_W - 2 * PAD - 52, 2, F_SMALL - 2, 500, 0) * 28 + 6) * tsub.v : 0; /* (said under Previews while on: the data it takes) */
+#endif
       grp_h(y, (5 + pv) * RH + dataH + subH + limH);
       sw_row(y, T("Auto-play next episode"), NULL, "enableNextVideo", 1); y += RH;
       ch_row(y, T("Skip intro and recap"), NULL, "skipIntro", SKIPO, N(SKIPO), "auto"); y += RH;
@@ -815,7 +865,11 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       if (n) { grp(y, n); cJSON_ArrayForEach(ad, list) { const cJSON *mf = js_obj(ad, "manifest"); const char *nm = js_str(mf, "name", js_str(ad, "transportUrl", "?")); char ds[300]; snprintf(ds, sizeof ds, "%s", js_str(mf, "description", ""));
           if (js_bool(js_obj(mf, "behaviorHints"), "adult", 0)) { size_t L = strlen(ds); snprintf(ds + L, sizeof ds - L, "%s%s", L ? "   " : "", T("Adult content")); } /* the manifest's own warning */
           rres = 150; row_base(y, NULL, 0, nm, ds, RH); if (!sb_addon_on(ad)) text_draw(T("Off"), gx + gw - 26 - 32 - 14, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, TXT3, 0, 0, ALIGN_END); icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, addon_open, i, 0); y += RH; i++; } /* a tap: its own sheet */ y = grp_end(); }
+#ifdef SB_MACOS
+      else text_draw_wrapped(T("No addons. Sign in, or add them from the Stremio site on this Mac."), PAD, y + 20, SB_W - 2 * PAD, 3, F_BODY, 500, TXT2, 0, ALIGN_START, 34);
+#else
       else text_draw_wrapped(T("No addons. Sign in, or add them from the Stremio site on this phone."), PAD, y + 20, SB_W - 2 * PAD, 3, F_BODY, 500, TXT2, 0, ALIGN_START, 34);
+#endif
       break; }
     case P_ABOUT: { title = T("About"); const char *av = update_avail(); int st = update_state();
       /* the app: its mark and version */
@@ -872,6 +926,6 @@ Screen phSet = { s_enter, s_leave, s_key, NULL, s_draw, NULL, NULL, NULL, NULL, 
 void ph_settings_arrange_from_home(const char *title) { arOpenPress = ph_last_press(); snprintf(arWant, sizeof arWant, "%s", title ? title : ""); phSettingsPage = P_ROWS; dscP = &phHome; dscId = SCR_HOME; arMode = 1; arSeen = app_now() + 1; pplat_haptic_k(HK_PICK, 0.9f); app_go(SCR_SET, NULL, 0); }
 void ph_settings_open_about(void) { app_go(SCR_SET, NULL, 0); S.page = P_ABOUT; }
 void ph_settings_open_rows(void) { app_go(SCR_SET, NULL, 0); S.page = P_ROWS; if (getenv("SB_ROWS_MODE")) { arMode = 1; arSeen = app_now() + 5; } } /* (development: SB_OPEN=rows, SB_ROWS_MODE=1 in arrange mode) */
-void ph_settings_dev(const char *a) { ph_settings_open_about(); if (!strcmp(a, ":logs")) logs_act(0, 0); else if (!strcmp(a, ":check")) check_act(0, 0); else if (!strcmp(a, ":news")) news_act(0, 0); } /* (development: SB_OPEN="about", "about:logs", "about:check") */
+void ph_settings_dev(const char *a) { ph_settings_open_about(); if (!strcmp(a, ":logs")) logs_act(0, 0); else if (!strcmp(a, ":check")) check_act(0, 0); else if (!strcmp(a, ":news")) news_act(0, 0); else if (!strcmp(a, ":dl")) S.page = P_DL; } /* (development: SB_OPEN="about", "about:logs", "about:check", "about:dl") */
 void settings_open_about(void) { ph_settings_open_about(); }
 void settings_open_usb(void) { app_go(SCR_SET, NULL, 0); }

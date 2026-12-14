@@ -241,7 +241,11 @@ static float reviews_draw(float y) {
       if (c->score > 0) { char s2[8]; snprintf(s2, sizeof s2, "%d", c->score); float bw = text_width(s2, F_SMALL, 800, 0) + 26; gfx_rrect(x + cwid - ip - bw, y + 28, bw, 40, 12, col_alpha(ACC, 0.3f)); text_draw(s2, x + cwid - ip - bw / 2, y + 48 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 800, ACC3, 0, 0, ALIGN_CENTER); }
       char d[32] = ""; if (c->days >= 0) { char n[12]; int dd = c->days; snprintf(n, sizeof n, "%d", dd >= 365 ? dd / 365 : dd >= 30 ? dd / 30 : dd); snprintf(d, sizeof d, "%s", dd == 0 ? T("today") : dd >= 365 ? T1("{n} y ago", "n", n) : dd >= 30 ? T1("{n} mo ago", "n", n) : T1("{n} d ago", "n", n)); } /* (years, months, days) */
       if (d[0]) text_draw(d, x + ip, y + 82, F_TINY, 600, TXT3, 0, cwid - 2 * ip, ALIGN_START);
+#ifdef SB_MACOS
+      if (hide) { gfx_rrect(x + ip, y + 124, cwid - 2 * ip, ch - 124 - ip, 18, WHITE_A(12)); icon_draw("eyeOff", x + cwid / 2 - 20, y + ch / 2 - 30, 40, TXT2); text_draw(T("Spoiler: click to read"), x + cwid / 2, y + ch / 2 + 20, F_SMALL, 700, TXT2, 0, 0, ALIGN_CENTER); }
+#else
       if (hide) { gfx_rrect(x + ip, y + 124, cwid - 2 * ip, ch - 124 - ip, 18, WHITE_A(12)); icon_draw("eyeOff", x + cwid / 2 - 20, y + ch / 2 - 30, 40, TXT2); text_draw(T("Spoiler: tap to read"), x + cwid / 2, y + ch / 2 + 20, F_SMALL, 700, TXT2, 0, 0, ALIGN_CENTER); }
+#endif
       else { int all = text_wrap_count(c->text, cwid - 2 * ip, 40, F_SMALL + 1, 400, 0); text_draw_wrapped(c->text, x + ip, y + 124, cwid - 2 * ip, 5, F_SMALL + 1, 400, WHITE_A(210), 0, ALIGN_START, 30);
         if (all > 5) { gfx_rrect_v(x + 1, y + ch - 100, cwid - 2, 60, 0, col_alpha(SURF | 0xff000000u, 0), SURF | 0xff000000u); text_draw(T("Read more"), x + ip, y + ch - ip - 22, F_SMALL, 800, ACC3, 0, 0, ALIGN_START); } }
       gfx_scale_pop(); gfx_offset_pop(); gfx_opacity_pop(); hit_act(x, y, cwid, ch, rev_open, i, 0); }

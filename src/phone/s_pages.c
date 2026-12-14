@@ -142,7 +142,11 @@ static void dl_settings_act(int a, int b);
 static double dlIn; /* when the page came (the cards rise in one after the other) */
 static void dl_enter(const void *p) { (void)p; bg_clear(); extern int app_entered_by_swipe; dlIn = app_entered_by_swipe ? app_now() - 10 : app_now(); } /* (swiped to: it was already on screen, no second entrance) */
 int ph_dl_after_film(const Dl *d); const char *ph_dl_wait_word(const Dl *d);
+#ifdef SB_MACOS
+static const char *st_word(int st) { return st == DL_RUNNING ? T("Downloading") : st == DL_QUEUED ? (ph_dl_waiting_wifi() ? T("Waiting for Wi-Fi") : T("Waiting")) : st == DL_PAUSED ? T("Paused") : st == DL_FAILED ? T("Stopped: click to try again") : st == DL_CHOOSING ? T("Finding a stream") : st == DL_NOSTREAM ? T("No stream suits this Mac: click to try again") : st == DL_INPACK ? T("In the season\xe2\x80\x99s pack") : st == DL_DONE ? T("Downloaded") : ""; }
+#else
 static const char *st_word(int st) { return st == DL_RUNNING ? T("Downloading") : st == DL_QUEUED ? (ph_dl_waiting_wifi() ? T("Waiting for Wi-Fi") : T("Waiting")) : st == DL_PAUSED ? T("Paused") : st == DL_FAILED ? T("Stopped: tap to try again") : st == DL_CHOOSING ? T("Finding a stream") : st == DL_NOSTREAM ? ph_td("No stream suits this phone: tap to try again", "No stream suits this iPad: tap to try again") : st == DL_INPACK ? T("In the season\xe2\x80\x99s pack") : st == DL_DONE ? T("Downloaded") : ""; }
+#endif
 static void bytes_s(double b, char *o, size_t c) { if (b >= 1e9) snprintf(o, c, "%.1f GB", b / 1e9); else snprintf(o, c, "%.0f MB", b / 1e6); }
 /* per card or row, by its key: its swipe, its shown numbers (read once a second: no digits racing), its eased bar */
 typedef struct { char k[260]; Scroll s; float sx, sv; int drag, past, gone; double goneAt, readAt; float svPad; long long got, size, spd; int conns, nconns; Tween bar, paused, sel, pastT, lift; double fx0; int live; float ax, ay; int placed; } DlRow; /* ax, ay: a tablet's card where it is drawn, gliding to its place in the grid (in the page, not the screen) */
@@ -353,10 +357,17 @@ static void dl_draw(void) {
       float t = (float)fmod(app_now(), 2.4), sl = t < 0.4f ? 0 : t < 1.3f ? (t - 0.4f) / 0.9f : t < 1.9f ? 1 : 1 - (t - 1.9f) / 0.5f; sl = sl * sl * (3 - 2 * sl); /* a little card swiped left, again and again */
       float mx = x + 26, mw = 92, mh = 56, my = ty + 26; gfx_rrect(mx, my, mw, mh, 14, RGB(0xe5, 0x3e, 0x3e)); icon_draw("ph_trash", mx + mw - 38, my + mh / 2 - 14, 28, WHITE_A((int)(255 * sl)));
       gfx_clip_push(mx, my, mw, mh); gfx_rrect(mx - 44 * sl, my, mw, mh, 14, RGB(0x3a, 0x36, 0x48)); gfx_rrect(mx - 44 * sl + 10, my + 12, 22, 32, 6, WHITE_A(60)); gfx_rrect(mx - 44 * sl + 40, my + 18, 38, 6, 3, WHITE_A(90)); gfx_rrect(mx - 44 * sl + 40, my + 32, 26, 6, 3, WHITE_A(50)); gfx_clip_pop(); /* (inside its own lane) */
+#ifdef SB_MACOS
+      text_draw(T("Drag left to delete (or use Select)"), mx + mw + 22, my + mh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, w - mw - 70, ALIGN_START);
+      float hy = my + mh + 22, hp = (float)fmod(app_now(), 2.0) < 1.2 ? (float)(fmod(app_now(), 2.0) / 1.2) : 0; /* a finger held: a ring filling */
+      gfx_circle(mx + mw / 2, hy + 28, 24, WHITE_A(20)); for (int q = 0; q <= 30; q++) { if (q > 30 * hp) break; float an = q * 12 * (float)M_PI / 180; gfx_circle(mx + mw / 2 + 22 * sinf(an), hy + 28 - 22 * cosf(an), 2.2f, ACC2 | 0xff000000u); } gfx_circle(mx + mw / 2, hy + 28, 9, WHITE_A(200));
+      text_draw(T("Click and hold one to see its stream"), mx + mw + 22, hy + 28 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, w - mw - 70, ALIGN_START);
+#else
       text_draw(T("Swipe left to delete"), mx + mw + 22, my + mh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, w - mw - 70, ALIGN_START);
       float hy = my + mh + 22, hp = (float)fmod(app_now(), 2.0) < 1.2 ? (float)(fmod(app_now(), 2.0) / 1.2) : 0; /* a finger held: a ring filling */
       gfx_circle(mx + mw / 2, hy + 28, 24, WHITE_A(20)); for (int q = 0; q <= 30; q++) { if (q > 30 * hp) break; float an = q * 12 * (float)M_PI / 180; gfx_circle(mx + mw / 2 + 22 * sinf(an), hy + 28 - 22 * cosf(an), 2.2f, ACC2 | 0xff000000u); } gfx_circle(mx + mw / 2, hy + 28, 9, WHITE_A(200));
       text_draw(T("Hold one to see its stream"), mx + mw + 22, hy + 28 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, w - mw - 70, ALIGN_START);
+#endif
       { const char *gl = T("Got it"); float gw = text_width(gl, F_SMALL, 800, 0) + 44, gx = x + w - 20 - gw, gy = ty + th - 20 - 54; gfx_rrect(gx, gy, gw, 54, 27, WHITE_A(235)); text_draw(gl, gx + gw / 2, gy + 27 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 800, RGB(14, 12, 20), 0, 0, ALIGN_CENTER); if (k > 0.9f) hit_act(gx - 8, gy - 8, gw + 16, 70, tip_ok, 0, 0); }
       gfx_opacity_pop(); gfx_clip_pop(); y += (th + 18) * k; } }
   if (!n) { float cy = INS_T + 88 + (SB_H - INS_T - 88 - INS_B - BAR_H) * 0.38f - dlV.pos;

@@ -31,8 +31,12 @@ void ph_dl_prefs(double *mbps, int *res, int *hdr) { const char *q = store_get("
 static void done_later(Dl *d); static void pv_tick(void); static void dl_dir(char *dir, size_t c); static int net_ok(void); int ph_dl_in_order(void); static void sv_update(void); static void notify_now(void); static void notify_tick(void); static void notify_done(const Dl *d); static int local_stream(const char *id, const char *vid, Stream *out);
 /* on mobile data, a new download asks first: now, or when back on Wi-Fi (those wait; the setting stays as it is) */
 int pplat_on_wifi(void); static int asking; static double askAt; static void choices_cb(int i);
+#ifdef SB_MACOS
+static int wifi_now(void) { return 1; }
+#else
 static int wifi_now(void) { static double at = -9; static int w = 1; if (app_now() - at > 2) { at = app_now(); w = pplat_on_wifi(); } return w; } /* (asked every couple of seconds)
  */
+#endif
 static void ask_data(void); static int find(const char *id, const char *vid); static int is_p2p(const Dl *d); int p2p_unsteady(void);
 #define MAXD 64
 #define NEWWAIT(d) do { if (!store_bool("dlWifi", 0) && !wifi_now()) (d)->wifi = 2; } while (0) /* (held until answered) */
@@ -225,7 +229,11 @@ static void drop_pack(int i) { Dl *d = &D[i]; fprintf(stderr, "[dl] %s %s is %ll
 int pplat_on_wifi(void);
 static void dl_dir(char *dir, size_t c) { const char *u = store_get("dlDir", ""); if (*u && (mkdir(u, 0755) == 0 || errno == EEXIST)) { snprintf(dir, c, "%s", u); return; } snprintf(dir, c, "%s/downloads", store_data_dir()); mkdir(dir, 0755); }
 static int at_once(void) { int n = atoi(store_get("dlAtOnce", "0")); return n > 0 ? n : NL; } /* (all: as many lanes as there are) */
+#ifdef SB_MACOS
+static int net_ok(void) { return 1; }
+#else
 static int net_ok(void) { static double at; static int ok = 1; if (!store_bool("dlWifi", 0)) return 1; if (app_now() - at > 3) { at = app_now(); ok = pplat_on_wifi(); } return ok; } /* (asked every few seconds) */
+#endif
 int ph_dl_waiting_wifi(void) { if (!net_ok()) return 1; if (wifi_now()) return 0; for (int i = 0; i < nd; i++) if (D[i].wifi) return 1; return 0; }
 int sbInBg; /* TEMPORARY: set by the main loop */
 int ph_dl_in_order(void) { return !strcmp(store_get("dlMode", "fast"), "order"); }
@@ -237,7 +245,11 @@ static void eng_tick(const sbdl_api *e) {
     else if (ok && d->held) { if (run < lim) { e->resume(d->gid); d->held = 0; d->state = DL_RUNNING; d->userAt = app_now(); run++; changed = 1; } } }
   for (int i = 0; i < nd; i++) { Dl *d = &D[i];
     if (d->held) continue;
+#ifdef SB_MACOS
+    if (d->state == DL_QUEUED && !d->gid[0] && d->url[0] && !is_p2p(d)) { if (!ok || run >= lim || d->wifi == 2 || (d->wifi == 1 && !wifi_now())) continue; run++; /* (asked about, or waiting for Wi-Fi) */ char id[48] = ""; if (e->add(d->url, dir, "", "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) StremioOrigin/" SB_VERSION "\n", id, sizeof id) == 0 && id[0]) { d->seq = ph_dl_in_order(); snprintf(d->gid, sizeof d->gid, "%s", id); d->state = DL_RUNNING; fprintf(stderr, "[dl] engine took %s %s\n", d->id, d->ep); } else d->state = DL_FAILED; changed = 1; continue; }
+#else
     if (d->state == DL_QUEUED && !d->gid[0] && d->url[0] && !is_p2p(d)) { if (!ok || run >= lim || d->wifi == 2 || (d->wifi == 1 && !wifi_now())) continue; run++; /* (asked about, or waiting for Wi-Fi) */ char id[48] = ""; if (e->add(d->url, dir, "", "User-Agent: Mozilla/5.0 (Linux; Android 14) StremioOrigin/0.1\n", id, sizeof id) == 0 && id[0]) { d->seq = ph_dl_in_order(); snprintf(d->gid, sizeof d->gid, "%s", id); d->state = DL_RUNNING; fprintf(stderr, "[dl] engine took %s %s\n", d->id, d->ep); } else d->state = DL_FAILED; changed = 1; continue; }
+#endif
     if (!d->gid[0] || d->state == DL_DONE) continue;
     sbdl_stat st; memset(&st, 0, sizeof st); if (e->stat(d->gid, &st)) { if (app_now() - eAt < 15) continue; /* still reloading its tasks */ d->gid[0] = 0; if (d->state != DL_PAUSED) d->state = DL_QUEUED; changed = 1; continue; } /* the engine lost it: handed over again */
     d->got = st.done; if (st.total > 0) d->size = st.total; if (st.total > 0 && too_big(d)) { drop_pack(i); return; } d->speed = st.speed; d->conns = st.connections; if (st.path[0] && strcmp(d->file, st.path)) { snprintf(d->file, sizeof d->file, "%s", st.path); changed = 1; }
