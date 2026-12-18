@@ -102,6 +102,7 @@ static double holdFired = -1;
 static float mainHold, dlHold; /* Play's hold and Download's, 0..1 (last frame's) */
 static int held_long(float x, float y, float w, float h, double *since, float *prog) {
   *prog = 0; if (!ph_pressed(x, y, w, h)) { *since = 0; return 0; } if (!*since) *since = app_now();
+  if (ph_right_click() && holdFired != ph_last_press()) { *prog = 1; holdFired = ph_last_press(); ph_hold_mark(); pplat_haptic_k(HK_POP, 1); return 1; }
   float p = (float)((app_now() - *since - 0.12) / 0.45); *prog = p < 0 ? 0 : p > 1 ? 1 : p; if (holdFired != ph_last_press() && *prog < 1) ph_hold_feel(*prog); /* ticks rising with the swell */
   if (*prog >= 1 && holdFired != ph_last_press()) { holdFired = ph_last_press(); ph_hold_mark(); pplat_haptic_k(HK_POP, 1); return 1; } return 0; } /* (ph_hold_mark: what it opens under the finger, the stream list, takes no tap from its lift) */
 static int hold_ended(void) { return holdFired == ph_last_press(); }
@@ -190,12 +191,24 @@ static float src_logo(const char *s, float x, float cy, float h) {
 }
 /* a review read in full: a sheet with its source, its writer and all its words */
 static int revOpen = -1;
+#ifdef SB_MACOS
+static void rev_close_act(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
+#endif
 static void rev_sheet_draw(float a) {
   const Reviews *R = reviews_get(D.it.type, D.it.id, 0, 0); if (revOpen < 0 || revOpen >= R->nc) { ph_sheet_close(); return; } const RevComment *c = &R->c[revOpen];
   float cw = SB_W - 2 * PAD; int nl = text_wrap_count(c->text, cw, 40, F_BODY, 400, 0); float h = 220 + nl * 36 + INS_B + 40; if (h > SB_H - INS_T - 40) h = SB_H - INS_T - 40;
   float y = sheet_panel(h, a), lx = PAD; lx += src_logo(c->from, PAD, y + 60, 40) + 16;
+#ifdef SB_MACOS
+  { float cr = 26, ccx = SB_W - PAD - cr, ccy = y + 60; float cpk = press_hv(ccx - cr, ccy - cr, 2 * cr, 2 * cr);
+    gfx_circle(ccx, ccy, cr, WHITE_A(16 + (int)(24 * cpk + 12 * phHv))); gfx_ring(ccx - cr, ccy - cr, 2 * cr, 2 * cr, cr, 1, WHITE_A(30));
+    icon_draw("ph_x", ccx - 13, ccy - 13, 26, WHITE_A(225));
+    hit_act(ccx - cr - 8, ccy - cr - 8, 2 * cr + 16, 2 * cr + 16, rev_close_act, 0, 0); }
+  text_draw(c->user, lx, y + 60 - text_line_height(F_BODY + 2) / 2.0f, F_BODY + 2, 800, TXT, 0, SB_W - PAD - lx - 166, ALIGN_START);
+  if (c->score > 0) { char sc[8]; snprintf(sc, sizeof sc, "%d", c->score); float bw = text_width(sc, F_BODY, 800, 0) + 30; float bx = SB_W - PAD - 2 * 26 - 14 - bw; gfx_rrect(bx, y + 38, bw, 44, 14, col_alpha(ACC, 0.3f)); text_draw(sc, bx + bw / 2, y + 60 - text_line_height(F_BODY) / 2.0f, F_BODY, 800, ACC3, 0, 0, ALIGN_CENTER); }
+#else
   text_draw(c->user, lx, y + 60 - text_line_height(F_BODY + 2) / 2.0f, F_BODY + 2, 800, TXT, 0, SB_W - PAD - lx - 100, ALIGN_START);
   if (c->score > 0) { char sc[8]; snprintf(sc, sizeof sc, "%d", c->score); float bw = text_width(sc, F_BODY, 800, 0) + 30; gfx_rrect(SB_W - PAD - bw, y + 38, bw, 44, 14, col_alpha(ACC, 0.3f)); text_draw(sc, SB_W - PAD - bw / 2, y + 60 - text_line_height(F_BODY) / 2.0f, F_BODY, 800, ACC3, 0, 0, ALIGN_CENTER); }
+#endif
   gfx_clip_push(0, y + 110, SB_W, h - 110 - INS_B); text_draw_wrapped(c->text, PAD, y + 120, cw, 40, F_BODY, 400, WHITE_A(225), 0, ALIGN_START, 36); gfx_clip_pop();
 }
 static const PhSheet revSheet = { rev_sheet_draw, NULL, NULL };
@@ -417,7 +430,11 @@ static void draw(void) { ph_fly_ready(&D.it);
         if (pr > 0) { float e = pr * pr * (3 - 2 * pr), o = 4 + 3 * e; gfx_ring(x - o, y - o, w + 2 * o, h + 2 * o, h / 2 + o, 2.5f + 1.5f * e, col_alpha(ACC | 0xff000000u, 0.35f + 0.65f * e)); } }
       gfx_scale_pop(); hit_act(x, y, w, h, fn[i], 0, 0); x += w + gap; }
     pv.max = (x - x0) - gap - (SB_W - 2 * PAD); if (pv.max < 0) pv.max = 0; y += h + 28;
+#ifdef SB_MACOS
+    if (best_on()) { const char *hl = T("Plays the best stream. Right-click Play to choose one"); float hw = SB_W - 2 * PAD - 36; int nl = text_wrap_count(hl, hw, 2, F_TINY, 600, 0); if (nl < 1) nl = 1; float lh = text_line_height(F_TINY); /* (two lines where a language needs them: never cut) */
+#else
     if (best_on()) { const char *hl = T("Plays the best stream. Hold Play to choose one"); float hw = SB_W - 2 * PAD - 36; int nl = text_wrap_count(hl, hw, 2, F_TINY, 600, 0); if (nl < 1) nl = 1; float lh = text_line_height(F_TINY); /* (two lines where a language needs them: never cut) */
+#endif
       icon_draw("lib_sort", PAD, y - 14, 26, TXT3); text_draw_wrapped(hl, PAD + 36, y - 14 + 13 - lh / 2.0f, hw, 2, F_TINY, 600, TXT3, 0, ALIGN_START, lh); y += 30 + (nl - 1) * lh; } }
   { static Tween da; static unsigned g; if (g != D.gen) { g = D.gen; tween_set(&da, 0); } tween_to(&da, D.it.description[0] ? 1 : 0, 0.4f, EASE_CSS_EASE); tween_tick(&da, phDt);
     float gk = ph_tk(), dl = 34 * gk, dw = wide ? SB_W * 0.46f : ph_tablet() ? fminf(SB_W - 2 * PAD, 1100 * gk) : SB_W - 2 * PAD; /* (a tablet upright: a readable width, its words grown as its cards) */ int fb = (int)(F_BODY * gk + 0.5f), nb = wide ? (ph_tabw() ? 3 : 2) : 4, n = nb; /* (a phone sideways: two lines, a tap opens the rest) */ if (D.it.description[0]) { int full = text_wrap_count(D.it.description, dw, 40, fb, 400, 0); gfx_opacity_push(da.v); n = text_draw_wrapped(D.it.description, PAD, y, dw, D.descOpen ? 40 : nb, fb, 400, WHITE_A(210), 0, ALIGN_START, dl); gfx_opacity_pop(); if (full > nb) hit_act(PAD, y, dw, n * dl, desc_act, 0, 0); if (!D.descOpen && n < nb) n = nb; }

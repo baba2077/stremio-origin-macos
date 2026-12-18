@@ -3,6 +3,8 @@
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <MediaPlayer/MediaPlayer.h>
+#import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <Network/Network.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -32,6 +34,17 @@ static SDL_Window *gSdlWin;
 static __weak NSWindow *gNsWin;
 static int gPlayerOpen;
 static int gNativeFull;
+static int gMiniMode, gMiniWantAfterFS, gHasPreMiniFrame;
+static NSRect gPreMiniFrame;
+static NSWindowCollectionBehavior gPreMiniBehavior;
+static int gFsTransitioning, gFsWantAfterMini, gFsExitAfterEnter;
+static double gFsTransAt;
+static int gEdrOn;
+static int gAirOpen;
+@class SBAirDelegate;
+static SBAirDelegate *gAirDel;
+static AVRouteDetector *gAirDet;
+static AVRoutePickerView *gAirPicker;
 static float gAppVol = 1.0f;
 static float gAppBright = 0.8f;
 static IOPMAssertionID gSleepAssertion = 0;
@@ -64,12 +77,120 @@ void macos_sleep_prevent(int on) {
   }
 }
 
+/* ---- Helpers: safe window rect & AppKit aspect-ratio clearing ---- */
+static int rect_sane(NSRect r) {
+  return isfinite(r.origin.x) && isfinite(r.origin.y) &&
+         isfinite(r.size.width) && isfinite(r.size.height) &&
+         r.size.width >= 300.0 && r.size.height >= 200.0;
+}
+
+static void clear_aspect_lock(NSWindow *w) {
+  if (!w) return;
+  /* AppKit clears aspectRatio/contentAspectRatio by setting resizeIncrements to (1,1).
+     Passing NSZeroSize to aspectRatio leaves a 0/0 = NaN constraint in NSWindow! */
+  w.resizeIncrements = NSMakeSize(1.0, 1.0);
+  w.contentResizeIncrements = NSMakeSize(1.0, 1.0);
+}
+
+static void mini_set_buttons_hidden(NSWindow *w, BOOL hide) {
+  NSWindowButton btns[3] = { NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton };
+  for (int i = 0; i < 3; i++) {
+    NSButton *b = [w standardWindowButton:btns[i]];
+    if (b) b.hidden = hide;
+  }
+}
+
+static void push_resize_event(void) {
+  if (!gSdlWin) return;
+  int dw = 0, dh = 0;
+  SDL_GL_GetDrawableSize(gSdlWin, &dw, &dh);
+  if (dw <= 0 || dh <= 0) return;
+  SDL_Event rz;
+  memset(&rz, 0, sizeof rz);
+  rz.type = SDL_WINDOWEVENT;
+  rz.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+  rz.window.data1 = dw;
+  rz.window.data2 = dh;
+  SDL_PushEvent(&rz);
+}
+
+int macos_fs_transitioning(void) {
+  return gFsTransitioning && (CFAbsoluteTimeGetCurrent() - gFsTransAt < 2.5);
+}
+
+static void exit_mini_attrs(NSWindow *w, int restoreFrame, int animate) {
+  if (!w) return;
+  clear_aspect_lock(w);
+  w.level = NSNormalWindowLevel;
+  w.collectionBehavior = gPreMiniBehavior ? gPreMiniBehavior : NSWindowCollectionBehaviorFullScreenPrimary;
+  w.movableByWindowBackground = NO;
+  mini_set_buttons_hidden(w, NO);
+  /* HARD INVARIANT: never call setFrame: on a window inside a macOS Full Screen Space. */
+  int inFS = (w.styleMask & NSWindowStyleMaskFullScreen) != 0;
+  if (restoreFrame && !inFS) {
+    NSRect target;
+    if (gHasPreMiniFrame && rect_sane(gPreMiniFrame) && gPreMiniFrame.size.width >= 720.0 && gPreMiniFrame.size.height >= 540.0) {
+      target = gPreMiniFrame;
+    } else {
+      NSScreen *sc = w.screen ?: NSScreen.mainScreen;
+      NSRect vf = sc ? sc.visibleFrame : NSMakeRect(0, 0, 1440, 900);
+      CGFloat tw = fmin(1280.0, vf.size.width);
+      CGFloat th = fmin(800.0, vf.size.height);
+      target = NSMakeRect(round(NSMidX(vf) - tw * 0.5), round(NSMidY(vf) - th * 0.5), tw, th);
+    }
+    [w setFrame:target display:YES animate:(animate ? YES : NO)];
+    if (gSdlWin) SDL_SetWindowMinimumSize(gSdlWin, 720, 540);
+  } else {
+    if (gSdlWin) SDL_SetWindowMinimumSize(gSdlWin, 720, 540);
+  }
+  gMiniMode = 0;
+}
+
 /* ---- Native macOS Fullscreen toggle ---- */
 void macos_toggle_fullscreen(void) {
-  @autoreleasepool {
-    NSWindow *w = gNsWin ?: NSApp.mainWindow;
-    if (w) [w toggleFullScreen:nil];
-  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    @autoreleasepool {
+      NSWindow *w = gNsWin ?: NSApp.mainWindow;
+      if (!w) return;
+      double now = CFAbsoluteTimeGetCurrent();
+      if (gFsWantAfterMini) {
+        gFsWantAfterMini = 0;
+        gFsTransitioning = 0;
+        return;
+      }
+      if (gFsTransitioning && now - gFsTransAt < 2.5) {
+        if ((w.styleMask & NSWindowStyleMaskFullScreen) == 0) gFsExitAfterEnter = 1;
+        return;
+      }
+      if (gMiniMode) {
+        /* Restore full normal frame + FullScreenPrimary first so WindowServer records
+           the full window geometry as the pre-fullscreen return frame. */
+        exit_mini_attrs(w, 1, 0);
+        gFsWantAfterMini = 1;
+        gFsTransitioning = 1;
+        gFsTransAt = now;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          @autoreleasepool {
+            if (!gFsWantAfterMini) return;
+            gFsWantAfterMini = 0;
+            NSWindow *w2 = gNsWin ?: NSApp.mainWindow;
+            if (w2 && (w2.styleMask & NSWindowStyleMaskFullScreen) == 0 && !gMiniMode) {
+              clear_aspect_lock(w2);
+              gFsTransAt = CFAbsoluteTimeGetCurrent();
+              [w2 toggleFullScreen:nil];
+            } else {
+              gFsTransitioning = 0;
+            }
+          }
+        });
+        return;
+      }
+      clear_aspect_lock(w);
+      gFsTransitioning = 1;
+      gFsTransAt = now;
+      [w toggleFullScreen:nil];
+    }
+  });
 }
 
 int macos_is_native_fullscreen(void) {
@@ -78,6 +199,145 @@ int macos_is_native_fullscreen(void) {
     if (!w) return 0;
     return (w.styleMask & NSWindowStyleMaskFullScreen) != 0;
   }
+}
+
+/* ---- Floating Mini-Player / PiP Mode ---- */
+int macos_mini_player_on(void) { return gMiniMode; }
+
+void macos_mini_player_set(int on) {
+  on = on != 0;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    @autoreleasepool {
+      NSWindow *w = gNsWin ?: NSApp.mainWindow;
+      if (!w) return;
+      if (on) {
+        if (gFsWantAfterMini) {
+          gFsWantAfterMini = 0;
+          gFsTransitioning = 0;
+        }
+        if (gMiniMode) return;
+        double now = CFAbsoluteTimeGetCurrent();
+        if ((w.styleMask & NSWindowStyleMaskFullScreen) != 0 || (gFsTransitioning && now - gFsTransAt < 2.5)) {
+          gMiniWantAfterFS = 1;
+          if (!(gFsTransitioning && now - gFsTransAt < 2.5) && (w.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+            clear_aspect_lock(w);
+            gFsTransitioning = 1;
+            gFsTransAt = now;
+            [w toggleFullScreen:nil];
+          }
+          return;
+        }
+        NSRect cur = w.frame;
+        if (rect_sane(cur)) {
+          gPreMiniFrame = cur;
+          gHasPreMiniFrame = 1;
+        } else {
+          gHasPreMiniFrame = 0;
+        }
+        gPreMiniBehavior = w.collectionBehavior;
+        int vw = video_width(), vh = video_height();
+        CGFloat aw = vw > 0 ? vw : 16.0, ah = vh > 0 ? vh : 9.0;
+        CGFloat ratio = aw / ah;
+        if (!isfinite(ratio) || ratio < 0.5) { aw = 1.0; ah = 2.0; }
+        else if (ratio > 3.0) { aw = 3.0; ah = 1.0; }
+        gMiniMode = 1;
+        clear_aspect_lock(w);
+        if (gSdlWin) SDL_SetWindowMinimumSize(gSdlWin, 320, 180);
+        w.level = NSFloatingWindowLevel;
+        w.collectionBehavior = (gPreMiniBehavior & ~NSWindowCollectionBehaviorFullScreenPrimary) |
+                               NSWindowCollectionBehaviorCanJoinAllSpaces |
+                               NSWindowCollectionBehaviorFullScreenAuxiliary;
+        w.movableByWindowBackground = YES;
+        mini_set_buttons_hidden(w, YES);
+        NSScreen *sc = w.screen ?: NSScreen.mainScreen;
+        NSRect vf = sc ? sc.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+        CGFloat mw = 480.0, mh = round(mw * ah / aw);
+        if (mh > vf.size.height * 0.45) { mh = round(vf.size.height * 0.45); mw = round(mh * aw / ah); }
+        if (!isfinite(mw) || mw < 320.0) mw = 480.0;
+        if (!isfinite(mh) || mh < 180.0) mh = 270.0;
+        NSRect miniRect = NSMakeRect(NSMaxX(vf) - mw - 24.0, NSMinY(vf) + 24.0, mw, mh);
+        [w setFrame:miniRect display:YES animate:YES];
+        w.contentAspectRatio = NSMakeSize(aw, ah);
+        fprintf(stderr, "[mac] mini-player ON (%.0fx%.0f)\n", mw, mh);
+      } else {
+        gMiniWantAfterFS = 0;
+        if (!gMiniMode) {
+          clear_aspect_lock(w);
+          return;
+        }
+        exit_mini_attrs(w, 1, 1);
+        fprintf(stderr, "[mac] mini-player OFF\n");
+      }
+    }
+  });
+}
+
+void macos_mini_player_toggle(void) { macos_mini_player_set(!gMiniMode); }
+
+/* ---- Finder integration ---- */
+void macos_reveal_in_finder(const char *path) {
+  if (!path || !*path) return;
+  @autoreleasepool {
+    NSString *ns = @(path);
+    if (![NSFileManager.defaultManager fileExistsAtPath:ns]) return;
+    NSURL *u = [NSURL fileURLWithPath:ns];
+    [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[u]];
+  }
+}
+
+void macos_open_folder(const char *path) {
+  if (!path || !*path) return;
+  @autoreleasepool {
+    NSString *ns = @(path);
+    [NSFileManager.defaultManager createDirectoryAtPath:ns withIntermediateDirectories:YES attributes:nil error:nil];
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:ns]];
+  }
+}
+
+/* ---- XDR / EDR Extended Dynamic Range helpers ---- */
+static void apply_edr_views(NSView *v, BOOL on) {
+  if (!v) return;
+  if ([v respondsToSelector:@selector(setWantsExtendedDynamicRangeOpenGLSurface:)]) {
+    v.wantsExtendedDynamicRangeOpenGLSurface = on;
+  }
+  for (NSView *sub in v.subviews) apply_edr_views(sub, on);
+}
+
+int macos_edr_available(void) {
+  @autoreleasepool {
+    NSScreen *sc = (gNsWin && gNsWin.screen) ? gNsWin.screen : NSScreen.mainScreen;
+    if (!sc) return 0;
+    return sc.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.05 ? 1 : 0;
+  }
+}
+
+float macos_edr_headroom(void) {
+  @autoreleasepool {
+    NSScreen *sc = (gNsWin && gNsWin.screen) ? gNsWin.screen : NSScreen.mainScreen;
+    if (!sc) return 1.0f;
+    CGFloat hr = sc.maximumExtendedDynamicRangeColorComponentValue;
+    if (hr < 1.0) hr = sc.maximumPotentialExtendedDynamicRangeColorComponentValue;
+    if (hr < 1.0) hr = 1.0;
+    if (hr > 8.0) hr = 8.0;
+    return (float)hr;
+  }
+}
+
+void macos_edr_set(int on) {
+  on = on != 0;
+  if (on == gEdrOn) return;
+  gEdrOn = on;
+  dispatch_block_t work = ^{
+    @autoreleasepool {
+      NSWindow *w = gNsWin ?: NSApp.mainWindow;
+      if (!w) return;
+      apply_edr_views(w.contentView, on ? YES : NO);
+      w.colorSpace = on ? [NSColorSpace extendedSRGBColorSpace] : [NSColorSpace sRGBColorSpace];
+      fprintf(stderr, "[mac] EDR/XDR surface %s (headroom=%.2fx)\n", on ? "ON" : "OFF", macos_edr_headroom());
+    }
+  };
+  if ([NSThread isMainThread]) work();
+  else dispatch_async(dispatch_get_main_queue(), work);
 }
 
 /* ---- Window & Menu delegate helpers ---- */
@@ -106,17 +366,62 @@ static void push_cmd_key(SDL_Keycode sym) {
 - (void)goDl:(id)sender         { (void)sender; push_cmd_key(SDLK_3); }
 - (void)closeTop:(id)sender     { (void)sender; push_cmd_key(SDLK_w); }
 - (void)toggleFull:(id)sender   { (void)sender; macos_toggle_fullscreen(); }
+- (void)doPlayPause:(id)sender  { (void)sender; SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.state = SDL_PRESSED; e.key.keysym.sym = SDLK_SPACE; e.key.keysym.scancode = SDL_SCANCODE_SPACE; SDL_PushEvent(&e); e.type = SDL_KEYUP; e.key.state = SDL_RELEASED; SDL_PushEvent(&e); }
+- (void)doRestart:(id)sender    { (void)sender; SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.state = SDL_PRESSED; e.key.keysym.sym = SDLK_0; e.key.keysym.scancode = SDL_SCANCODE_0; SDL_PushEvent(&e); e.type = SDL_KEYUP; e.key.state = SDL_RELEASED; SDL_PushEvent(&e); }
+- (void)toggleMini:(id)sender   { (void)sender; if (gPlayerOpen) macos_mini_player_toggle(); }
+- (void)toggleSubs:(id)sender   { (void)sender; SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.state = SDL_PRESSED; e.key.keysym.sym = SDLK_c; e.key.keysym.scancode = SDL_SCANCODE_C; SDL_PushEvent(&e); e.type = SDL_KEYUP; e.key.state = SDL_RELEASED; SDL_PushEvent(&e); }
+- (void)toggleMute:(id)sender   { (void)sender; SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.state = SDL_PRESSED; e.key.keysym.sym = SDLK_m; e.key.keysym.scancode = SDL_SCANCODE_M; SDL_PushEvent(&e); e.type = SDL_KEYUP; e.key.state = SDL_RELEASED; SDL_PushEvent(&e); }
 - (void)doCut:(id)sender        { (void)sender; push_cmd_key(SDLK_x); }
 - (void)doCopy:(id)sender       { (void)sender; push_cmd_key(SDLK_c); }
 - (void)doPaste:(id)sender      { (void)sender; push_cmd_key(SDLK_v); }
 - (void)doSelectAll:(id)sender  { (void)sender; push_cmd_key(SDLK_a); }
 - (void)doQuit:(id)sender       { (void)sender; SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_QUIT; SDL_PushEvent(&e); }
-- (void)onWinFullscreenEnter:(NSNotification *)n { (void)n; gNativeFull = 1; }
-- (void)onWinFullscreenExit:(NSNotification *)n  { (void)n; gNativeFull = 0; }
+- (void)onWinFullscreenWillEnter:(NSNotification *)n {
+  gFsTransitioning = 1;
+  gFsTransAt = CFAbsoluteTimeGetCurrent();
+  NSWindow *w = n.object;
+  if (w) {
+    clear_aspect_lock(w);
+    if (gMiniMode) {
+      w.level = NSNormalWindowLevel;
+      w.movableByWindowBackground = NO;
+      mini_set_buttons_hidden(w, NO);
+      gMiniMode = 0;
+    }
+  }
+}
+- (void)onWinFullscreenEnter:(NSNotification *)n {
+  (void)n;
+  gNativeFull = 1;
+  gFsTransitioning = 0;
+  fprintf(stderr, "[mac] fullscreen ON\n");
+  push_resize_event();
+  if (gFsExitAfterEnter) {
+    gFsExitAfterEnter = 0;
+    macos_toggle_fullscreen();
+  }
+}
+- (void)onWinFullscreenWillExit:(NSNotification *)n {
+  gFsTransitioning = 1;
+  gFsTransAt = CFAbsoluteTimeGetCurrent();
+  clear_aspect_lock(n.object);
+}
+- (void)onWinFullscreenExit:(NSNotification *)n {
+  (void)n;
+  gNativeFull = 0;
+  gFsTransitioning = 0;
+  gFsExitAfterEnter = 0;
+  fprintf(stderr, "[mac] fullscreen OFF\n");
+  push_resize_event();
+  if (gMiniWantAfterFS) {
+    gMiniWantAfterFS = 0;
+    macos_mini_player_set(1);
+  }
+}
 - (void)onWinResize:(NSNotification *)n {
   NSWindow *w = n.object;
-  if (!w || (w.styleMask & NSWindowStyleMaskFullScreen)) return;
-  NSSize sz = w.contentLayoutRect.size;
+  if (!w || (w.styleMask & NSWindowStyleMaskFullScreen) || gMiniMode || gFsTransitioning) return;
+  NSSize sz = w.contentView ? w.contentView.bounds.size : w.frame.size;
   if (sz.width >= 600 && sz.height >= 400) {
     char buf[32];
     snprintf(buf, sizeof buf, "%dx%d", (int)sz.width, (int)sz.height);
@@ -187,6 +492,20 @@ static void macos_setup_menu(void) {
   [viewMenu addItem:fsItem];
   viewItem.submenu = viewMenu;
   [bar addItem:viewItem];
+
+  /* Playback menu (single-key shortcuts are handled during playback so text input is never intercepted) */
+  NSMenuItem *pbItem = [[NSMenuItem alloc] initWithTitle:@"Playback" action:nil keyEquivalent:@""];
+  NSMenu *pbMenu = [[NSMenu alloc] initWithTitle:@"Playback"];
+  NSMenuItem *ppI = [[NSMenuItem alloc] initWithTitle:@"Play / Pause  (Space)" action:@selector(doPlayPause:) keyEquivalent:@""]; ppI.target = gMenuTarget; [pbMenu addItem:ppI];
+  NSMenuItem *rsI = [[NSMenuItem alloc] initWithTitle:@"Play from Beginning  (0)" action:@selector(doRestart:) keyEquivalent:@""]; rsI.target = gMenuTarget; [pbMenu addItem:rsI];
+  [pbMenu addItem:[NSMenuItem separatorItem]];
+  NSMenuItem *mpI = [[NSMenuItem alloc] initWithTitle:@"Floating Mini-Player  (P)" action:@selector(toggleMini:) keyEquivalent:@""]; mpI.target = gMenuTarget; [pbMenu addItem:mpI];
+  NSMenuItem *sbI = [[NSMenuItem alloc] initWithTitle:@"Toggle Subtitles  (C)" action:@selector(toggleSubs:) keyEquivalent:@""]; sbI.target = gMenuTarget; [pbMenu addItem:sbI];
+  NSMenuItem *mtI = [[NSMenuItem alloc] initWithTitle:@"Mute  (M)" action:@selector(toggleMute:) keyEquivalent:@""]; mtI.target = gMenuTarget; [pbMenu addItem:mtI];
+  [pbMenu addItem:[NSMenuItem separatorItem]];
+  NSMenuItem *pfsI = [[NSMenuItem alloc] initWithTitle:@"Toggle Full Screen" action:@selector(toggleFull:) keyEquivalent:@"f"]; pfsI.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand; pfsI.target = gMenuTarget; [pbMenu addItem:pfsI];
+  pbItem.submenu = pbMenu;
+  [bar addItem:pbItem];
 
   /* Window menu */
   NSMenuItem *winItem = [[NSMenuItem alloc] initWithTitle:@"Window" action:nil keyEquivalent:@""];
@@ -364,7 +683,9 @@ void plat_post_window(SDL_Window *w) {
       gNativeFull = (nsw.styleMask & NSWindowStyleMaskFullScreen) != 0;
 
       if (!gMenuTarget) gMenuTarget = [SBMacMenuTarget new];
+      [NSNotificationCenter.defaultCenter addObserver:gMenuTarget selector:@selector(onWinFullscreenWillEnter:) name:NSWindowWillEnterFullScreenNotification object:nsw];
       [NSNotificationCenter.defaultCenter addObserver:gMenuTarget selector:@selector(onWinFullscreenEnter:) name:NSWindowDidEnterFullScreenNotification object:nsw];
+      [NSNotificationCenter.defaultCenter addObserver:gMenuTarget selector:@selector(onWinFullscreenWillExit:) name:NSWindowWillExitFullScreenNotification object:nsw];
       [NSNotificationCenter.defaultCenter addObserver:gMenuTarget selector:@selector(onWinFullscreenExit:) name:NSWindowDidExitFullScreenNotification object:nsw];
       [NSNotificationCenter.defaultCenter addObserver:gMenuTarget selector:@selector(onWinResize:) name:NSWindowDidResizeNotification object:nsw];
     }
@@ -591,6 +912,10 @@ void pplat_fullscreen(int on) {
   if (gPlayerOpen) {
     pplat_pointer_cursor(0);
   } else {
+    gAirOpen = 0;
+    if (gAirPicker) gAirPicker.frame = NSZeroRect;
+    if (gMiniMode) macos_mini_player_set(0);
+    if (gEdrOn) macos_edr_set(0);
     SDL_ShowCursor(SDL_ENABLE);
     macos_now_playing(NULL, NULL, 0, 0, 0);
   }
@@ -901,14 +1226,109 @@ int pplat_atv_open(const char *ip, const char *link) { (void)ip; (void)link; ret
 int pplat_atv_pair_start(const char *ip, const char *name) { (void)ip; (void)name; return -1; }
 int pplat_atv_pair_finish(const char *code) { (void)code; return -1; }
 void pplat_atv_pair_close(void) {}
-int pplat_pip(void) { return 0; }
+/* ---- Native macOS AirPlay Picker (AVKit AVRoutePickerView) ---- */
+@interface SBAirDelegate : NSObject <AVRoutePickerViewDelegate>
+@end
+@implementation SBAirDelegate
+- (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)v {
+  (void)v;
+  gAirOpen = 1;
+  fprintf(stderr, "[air] macOS AirPlay picker opened\n");
+}
+- (void)routePickerViewDidEndPresentingRoutes:(AVRoutePickerView *)v {
+  (void)v;
+  gAirOpen = 0;
+  if (gAirPicker) gAirPicker.frame = NSZeroRect;
+  fprintf(stderr, "[air] macOS AirPlay picker closed\n");
+}
+@end
+
+static NSButton *find_button_in(NSView *v) {
+  if ([v isKindOfClass:[NSButton class]]) return (NSButton *)v;
+  for (NSView *sub in v.subviews) {
+    NSButton *b = find_button_in(sub);
+    if (b) return b;
+  }
+  return nil;
+}
+
+int pplat_pip(void) { return gMiniMode; }
 void pplat_pip_sub(const char *t) { (void)t; }
-int pplat_air_button(void) { return 0; }
-void pplat_air_pick(float x, float y, float w, float h) { (void)x; (void)y; (void)w; (void)h; }
+int pplat_air_button(void) {
+  if (!gAirDet && [NSThread isMainThread]) {
+    @autoreleasepool {
+      gAirDet = [AVRouteDetector new];
+      gAirDet.routeDetectionEnabled = YES;
+    }
+  }
+  return 1;
+}
+void pplat_air_pick(float x, float y, float w, float h) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    @autoreleasepool {
+      NSWindow *win = gNsWin ?: NSApp.mainWindow;
+      NSView *cv = win ? win.contentView : nil;
+      if (!cv) return;
+      if (!gAirDel) gAirDel = [SBAirDelegate new];
+      if (!gAirPicker) {
+        gAirPicker = [[AVRoutePickerView alloc] initWithFrame:NSZeroRect];
+        gAirPicker.routePickerButtonBordered = NO;
+        gAirPicker.alphaValue = 1.0;
+        gAirPicker.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        if ([gAirPicker respondsToSelector:@selector(setRouteListAlwaysHasDarkAppearance:)]) {
+          [gAirPicker setValue:@YES forKey:@"routeListAlwaysHasDarkAppearance"];
+        }
+        NSColor *clr = [NSColor clearColor];
+        [gAirPicker setRoutePickerButtonColor:clr forState:AVRoutePickerViewButtonStateNormal];
+        [gAirPicker setRoutePickerButtonColor:clr forState:AVRoutePickerViewButtonStateActive];
+        [gAirPicker setRoutePickerButtonColor:clr forState:AVRoutePickerViewButtonStateNormalHighlighted];
+        [gAirPicker setRoutePickerButtonColor:clr forState:AVRoutePickerViewButtonStateActiveHighlighted];
+        gAirPicker.delegate = gAirDel;
+        [cv addSubview:gAirPicker];
+      } else if (gAirPicker.superview != cv) {
+        [cv addSubview:gAirPicker];
+      }
+      extern float sb_layout_w, sb_layout_h;
+      CGFloat lw = sb_layout_w > 0 ? sb_layout_w : 1280.0;
+      CGFloat lh = sb_layout_h > 0 ? sb_layout_h : 800.0;
+      NSRect b = cv.bounds;
+      CGFloat cx = x / lw * b.size.width;
+      CGFloat cw = w / lw * b.size.width;
+      CGFloat ch = h / lh * b.size.height;
+      CGFloat cy = b.size.height - ((y + h) / lh * b.size.height);
+      if (cw < 20) cw = 36;
+      if (ch < 20) ch = 36;
+      gAirPicker.frame = NSMakeRect(cx, cy, cw, ch);
+      [cv layoutSubtreeIfNeeded];
+      [gAirPicker layoutSubtreeIfNeeded];
+      gAirOpen = 0;
+      fprintf(stderr, "[air] macOS AirPlay picker triggered at (%.0f, %.0f, %.0f, %.0f)\n", cx, cy, cw, ch);
+      NSButton *btn = find_button_in(gAirPicker);
+      if (btn) {
+        [btn performClick:nil];
+      } else {
+        SEL sel = NSSelectorFromString(@"_pickerButtonPressed:");
+        if ([gAirPicker respondsToSelector:sel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+          [gAirPicker performSelector:sel withObject:nil];
+#pragma clang diagnostic pop
+        }
+      }
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!gAirOpen && gAirPicker) gAirPicker.frame = NSZeroRect;
+      });
+    }
+  });
+}
 int pplat_ext_film(char *name, int cap, int controlsUp) { (void)controlsUp; if (cap > 0) name[0] = 0; return 0; }
-int pplat_film_window_can(void) { return 0; }
-void pplat_film_window_open(const char *title) { (void)title; }
-void pplat_app_ended(void) { macos_sleep_prevent(0); macos_now_playing(NULL, NULL, 0, 0, 0); }
+int pplat_film_window_can(void) { return 1; }
+void pplat_film_window_open(const char *title) { (void)title; macos_mini_player_toggle(); }
+void pplat_app_ended(void) {
+  if (gAirDet) gAirDet.routeDetectionEnabled = NO;
+  macos_sleep_prevent(0);
+  macos_now_playing(NULL, NULL, 0, 0, 0);
+}
 
 /* ---- Self-updating installer for GitHub Releases (.zip / .dmg via Terminal) ---- */
 static pthread_mutex_t gUpdMu = PTHREAD_MUTEX_INITIALIZER;

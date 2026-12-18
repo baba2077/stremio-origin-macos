@@ -37,11 +37,15 @@
 #include <arpa/inet.h>
 
 #include "core/video.h"
+#include "core/store.h"
 #include "ui/gfx.h"
 #include "phone/phone.h"
 
 extern char **environ;
 extern void macos_now_playing(const char *title, const char *sub, int playing, double pos, double dur);
+extern int macos_edr_available(void);
+extern float macos_edr_headroom(void);
+extern void macos_edr_set(int on);
 extern void gfx_state_reset(void);
 extern float sb_layout_w, sb_layout_h;
 
@@ -152,6 +156,8 @@ static mpv_handle *gMpv;
 static mpv_render_context *gMpvGl;
 static volatile int gMpvNeedDraw;
 static GfxTarget gMpvFbo;
+static int gMpvFboHdr, gMpvEdrOn;
+static float gMpvPeakNits;
 static VidState gMpvState = VID_IDLE;
 static int gMpvLive, gMpvHasMedia, gMpvPaused, gMpvEnded, gMpvSettling;
 static double gMpvPos, gMpvDur, gMpvBuf, gMpvFps, gMpvSeekAt, gMpvPollAt, gMpvNpAt;
@@ -306,6 +312,7 @@ static void mpv_load_url(const char *u) {
   fprintf(stderr, "[video] mpv load %.160s\n", u);
 }
 
+static void mpv_update_hdr(void);
 static void mpv_unload(void) {
   if (!gMpv) return;
   const char *cmd[] = { "stop", NULL };
@@ -314,17 +321,59 @@ static void mpv_unload(void) {
   gMpvLive = 0; gMpvHasMedia = 0; gMpvPaused = 0; gMpvEnded = 0; gMpvHasPic = 0;
   gMpvPos = 0; gMpvDur = 0; gMpvBuf = 0; gMpvW = 0; gMpvH = 0; gMpvEdgesOk = 0;
   gMpvErr[0] = 0; gMpvHdr[0] = 0;
+  if (gMpvEdrOn) {
+    gMpvEdrOn = 0;
+    gMpvPeakNits = 0;
+    M.set_property_string(gMpv, "target-peak", "auto");
+    macos_edr_set(0);
+  }
   macos_now_playing(NULL, NULL, 0, 0, 0);
 }
 
 static void mpv_update_hdr(void) {
   gMpvHdr[0] = 0;
   if (!gMpv) return;
+  int isHdr = 0;
   char *gamma = M.get_property_string(gMpv, "video-params/gamma");
   if (gamma) {
-    if (!strcmp(gamma, "pq")) snprintf(gMpvHdr, sizeof gMpvHdr, "HDR10");
-    else if (!strcmp(gamma, "hlg")) snprintf(gMpvHdr, sizeof gMpvHdr, "HLG");
+    if (!strcmp(gamma, "pq")) { snprintf(gMpvHdr, sizeof gMpvHdr, "HDR10"); isHdr = 1; }
+    else if (!strcmp(gamma, "hlg")) { snprintf(gMpvHdr, sizeof gMpvHdr, "HLG"); isHdr = 1; }
     M.free_(gamma);
+  }
+  if (!isHdr) {
+    double sigPeak = 0;
+    if (M.get_property(gMpv, "video-params/sig-peak", SB_MPV_FMT_DOUBLE, &sigPeak) >= 0 && sigPeak > 1.1) {
+      snprintf(gMpvHdr, sizeof gMpvHdr, "HDR");
+      isHdr = 1;
+    }
+  }
+  int wantEdr = isHdr && store_bool("macHdrEdr", 1) && macos_edr_available();
+  if (wantEdr) {
+    float hr = macos_edr_headroom();
+    float peak = 203.0f * hr;
+    if (peak < 300.0f) peak = 300.0f;
+    if (peak > 1600.0f) peak = 1600.0f;
+    char pbuf[24];
+    snprintf(pbuf, sizeof pbuf, "%.0f", peak);
+    M.set_property_string(gMpv, "target-prim", "bt.709");
+    M.set_property_string(gMpv, "target-trc", "srgb");
+    M.set_property_string(gMpv, "target-peak", pbuf);
+    M.set_property_string(gMpv, "hdr-compute-peak", "yes");
+    M.set_property_string(gMpv, "tone-mapping", "bt.2446a");
+    if (!gMpvEdrOn || fabsf(gMpvPeakNits - peak) > 10.0f) {
+      gMpvEdrOn = 1;
+      gMpvPeakNits = peak;
+      macos_edr_set(1);
+      fprintf(stderr, "[video] HDR/XDR active: %s headroom=%.2fx target-peak=%.0f nits\n", gMpvHdr, hr, peak);
+    }
+  } else {
+    if (gMpvEdrOn) {
+      gMpvEdrOn = 0;
+      gMpvPeakNits = 0;
+      M.set_property_string(gMpv, "target-peak", "auto");
+      macos_edr_set(0);
+    }
+    if (isHdr) fprintf(stderr, "[video] HDR detected (%s); EDR/XDR off\n", gMpvHdr);
   }
 }
 
@@ -445,6 +494,8 @@ static void mpv_pump(void) {
       /* Cap FBO size to display/4K for performance */
       int maxW = gSurfW > 1920 ? gSurfW : 1920;
       int maxH = gSurfH > 1080 ? gSurfH : 1080;
+      if (maxW > 3840) maxW = 3840;
+      if (maxH > 2160) maxH = 2160;
       if (fw > maxW || fh > maxH) {
         double s = fmin((double)maxW / fw, (double)maxH / fh);
         fw = (int)(fw * s); fh = (int)(fh * s);
@@ -452,16 +503,20 @@ static void mpv_pump(void) {
       if (fw < 16) fw = 1280;
       if (fh < 16) fh = 720;
 
-      if (!gMpvFbo.fbo || gMpvFbo.w != fw || gMpvFbo.h != fh) {
+      int wantHdrFbo = gMpvEdrOn != 0;
+      if (!gMpvFbo.fbo || gMpvFbo.w != fw || gMpvFbo.h != fh || gMpvFboHdr != wantHdrFbo) {
         if (gMpvFbo.fbo) gfx_target_free(&gMpvFbo);
-        if (!gfx_target_create(&gMpvFbo, fw, fh)) return;
+        int ok = wantHdrFbo ? gfx_target_create_hdr(&gMpvFbo, fw, fh) : gfx_target_create(&gMpvFbo, fw, fh);
+        if (!ok) return;
+        gMpvFboHdr = wantHdrFbo;
+        if (wantHdrFbo) fprintf(stderr, "[video] allocated HDR GL_RGBA16F FBO %dx%d\n", fw, fh);
       }
 
       gfx_flush();
       GLint prevFbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
       GLint prevVp[4]; glGetIntegerv(GL_VIEWPORT, prevVp);
 
-      sb_mpv_gl_fbo fbo = { (int)gMpvFbo.fbo, gMpvFbo.w, gMpvFbo.h, 0 };
+      sb_mpv_gl_fbo fbo = { (int)gMpvFbo.fbo, gMpvFbo.w, gMpvFbo.h, gMpvFboHdr ? 0x881A /* GL_RGBA16F */ : 0 };
       int flipY = 0; /* 0 = top at v=0, matching gfx_image(tex, ..., 0, 0, 1, 1) */
       sb_mpv_rparam rp[] = {
         { 3 /* MPV_RENDER_PARAM_OPENGL_FBO */, &fbo },
@@ -938,7 +993,11 @@ double video_fps(void) {
 int video_hdr(char *out, int cap) {
   if (cap <= 0) return 0;
   out[0] = 0;
-  if (use_mpv() && gMpvHdr[0]) { snprintf(out, (size_t)cap, "%s", gMpvHdr); return 1; }
+  if (use_mpv() && gMpvHdr[0]) {
+    if (gMpvEdrOn) snprintf(out, (size_t)cap, "%s \xc2\xb7 XDR", gMpvHdr);
+    else snprintf(out, (size_t)cap, "%s", gMpvHdr);
+    return 1;
+  }
   return 0;
 }
 

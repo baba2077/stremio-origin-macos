@@ -182,9 +182,14 @@ static void grp_tap(int i, int b) { (void)b; const Dl *d = ph_dl_get(i); if (!d 
 /* held: the stream it came from, in full */
 static double dlHoldId = -1, dlHoldFired = -2, dlHoldAt;
 static int dl_held(float x, float y, float w, float h) { if (selMode || !ph_pressed(x, y, w, h) || ph_dragging()) return 0; double id = ph_last_press(); if (id != dlHoldId) { dlHoldId = id; dlHoldAt = app_now(); }
+  if (ph_right_click() && dlHoldFired != id) { dlHoldFired = id; ph_hold_mark(); pplat_haptic_k(HK_POP, 1); store_set("dlHoldSeen", "true"); store_set("dlTipSeen", "true"); return 1; }
   if (dlHoldFired != id) ph_hold_feel((float)((app_now() - dlHoldAt - 0.1) / 0.4)); /* ticks as it fills */
   if (app_now() - dlHoldAt > 0.5 && dlHoldFired != id) { dlHoldFired = id; pplat_haptic_k(HK_POP, 1); store_set("dlHoldSeen", "true"); store_set("dlTipSeen", "true"); return 1; } return 0; }
 static int dl_hold_ended(void) { return dlHoldFired == ph_last_press(); }
+#ifdef SB_MACOS
+static void dl_info_open(int i);
+static void dl_info_act(int i, int b) { (void)b; if (dl_hold_ended()) return; dl_info_open(i); }
+#endif
 /* ---- the stream in full: its poster and name, what it is at a glance (chips), then the addon's own words, the file ---- */
 static int dlInfo = -1; static Scroll dliV;
 /* words laid into a width, broken inside a word when one is longer than the line (file names): nothing runs out */
@@ -205,12 +210,68 @@ static float info_box(float x, float y, float w, const char *head, const char *b
   for (int i = 0; i < n; i++) text_draw(L[i], x + 24, yy + i * lh, size, weight, col, 0, w - 48, ALIGN_START); gfx_clip_pop(); return h; }
 /* Play on TV: a finished download, served from the phone (its menu when held; a button on it while a TV is connected) */
 static void dl_cast_act(int i, int b) { (void)b; if (dl_hold_ended() && b != 1) return; if (b == 1) ph_sheet_close(); pplat_haptic_k(HK_TICK, 0.6f); ph_dl_cast(i); }
+#ifdef SB_MACOS
+static void dl_reveal_act(int i, int b) { (void)b; const Dl *d = ph_dl_get(i); if (!d || !d->file[0]) return; extern void macos_reveal_in_finder(const char *path); macos_reveal_in_finder(d->file); }
+static void dli_close_act(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
+#endif
+static int dliDelArmed; static double dliDelAt;
+static void dli_gone(void) { dliDelArmed = 0; }
+static void dl_del_act(int i, int b) {
+  (void)b;
+  const Dl *d = ph_dl_get(i);
+  if (!d) { dliDelArmed = 0; ph_sheet_close(); return; }
+  if (!dliDelArmed || app_now() - dliDelAt > 4.0) {
+    dliDelArmed = 1;
+    dliDelAt = app_now();
+    pplat_haptic_k(HK_TICK, 0.5f);
+    return;
+  }
+  dliDelArmed = 0;
+  ph_dl_remove(i);
+  dlInfo = -1;
+  ph_sheet_close();
+  toast(T("Deleted"), 1400, NULL);
+  pplat_haptic();
+}
 static void dli_draw(float a) { const Dl *d = ph_dl_get(dlInfo); if (!d) { ph_sheet_close(); return; } float h = SB_H * 0.74f, y0 = sheet_panel(h, a), cw = SB_W - 2 * PAD;
+  if (dliDelArmed && app_now() - dliDelAt > 4.0) dliDelArmed = 0;
+#ifdef SB_MACOS
+  { float cr = 28, ccx = SB_W - PAD - cr, ccy = y0 + 54; float cpk = press_hv(ccx - cr, ccy - cr, 2 * cr, 2 * cr);
+    gfx_circle(ccx, ccy, cr, WHITE_A(16 + (int)(24 * cpk + 12 * phHv))); gfx_ring(ccx - cr, ccy - cr, 2 * cr, 2 * cr, cr, 1, WHITE_A(30));
+    icon_draw("ph_x", ccx - 14, ccy - 14, 28, WHITE_A(225));
+    hit_act(ccx - cr - 8, ccy - cr - 8, 2 * cr + 16, 2 * cr + 16, dli_close_act, 0, 0); }
+#endif
   ph_drag(0, y0 + 30, SB_W, h - 30, &dliV, 1); scroll_tick(&dliV); gfx_clip_push(0, y0 + 24, SB_W, h - 24); float y = y0 + 44 - dliV.pos;
   /* its name and episode; then boxes: the addon and its name for the stream, the stream's own lines, the file */
+#ifdef SB_MACOS
+  int nl = text_draw_wrapped(d->name, PAD, y, cw - 84, 2, F_H2, 800, TXT, -0.3f, ALIGN_START, 44); y += nl * 44 + 4;
+#else
   int nl = text_draw_wrapped(d->name, PAD, y, cw, 2, F_H2, 800, TXT, -0.3f, ALIGN_START, 44); y += nl * 44 + 4;
+#endif
   { char st[200]; char sz[32] = ""; if (d->size > 0) bytes_s((double)d->size, sz, sizeof sz); snprintf(st, sizeof st, "%s%s%s%s%s", d->ep, d->ep[0] ? "  \xc2\xb7  " : "", st_word(d->state), sz[0] ? "  \xc2\xb7  " : "", sz); text_draw(st, PAD, y, F_SMALL, 600, TXT2, 0, cw, ALIGN_START); y += 50; }
-  if (d->state == DL_DONE) { button(PAD, y, cw, 80, "ph_cast", T("Play on TV"), 1, dl_cast_act, dlInfo, 1); y += 100; }
+  if (d->state == DL_DONE) { button(PAD, y, cw, 80, "ph_cast", T("Play on TV"), 1, dl_cast_act, dlInfo, 1); y += 94; }
+#ifdef SB_MACOS
+  if (d->file[0]) { button(PAD, y, cw, 80, "ph_ext", T("Show in Finder"), 0, dl_reveal_act, dlInfo, 0); y += 94; }
+#endif
+  { float pk = press_k(PAD, y, cw, 80), hv = pk > 0 ? 0 : ph_hover(PAD, y, cw, 80), k = 1 - 0.05f * pk + 0.02f * hv;
+    const char *dlLbl = dliDelArmed ? T("Click again to delete") : T("Delete download");
+    uint32_t fg = dliDelArmed ? WHITE_A(250) : RGB(0xf5, 0x7b, 0x7b);
+    gfx_scale_push(k, k, PAD + cw / 2, y + 40);
+    if (dliDelArmed) {
+      gfx_rrect(PAD, y, cw, 80, 12, RGB(0xe5, 0x3e, 0x3e));
+      gfx_rrect_v(PAD, y, cw, 80, 12, WHITE_A(35), WHITE_A(0));
+    } else {
+      gfx_rrect(PAD, y, cw, 80, 12, RGBA(0xe5, 0x3e, 0x3e, 34));
+      gfx_ring(PAD, y, cw, 80, 12, 1, RGBA(0xef, 0x6b, 0x6b, 95));
+    }
+    float tw = text_width(dlLbl, F_BODY, 700, 0), iw = 36, g = 12, bx = PAD + cw / 2 - (iw + g + tw) / 2;
+    icon_draw("ph_trash", bx, y + 40 - 18, 36, fg);
+    text_draw(dlLbl, bx + iw + g, y + 40 - text_line_height(F_BODY) / 2.0f, F_BODY, 700, fg, 0, cw - 20, ALIGN_LEFT);
+    if (pk > 0) gfx_rrect(PAD, y, cw, 80, 12, WHITE_A((int)(24 * pk)));
+    if (hv > 0.002f) gfx_rrect(PAD, y, cw, 80, 12, WHITE_A((int)(18 * hv)));
+    gfx_scale_pop();
+    hit_act(PAD, y, cw, 80, dl_del_act, dlInfo, 0);
+    y += 98; }
   if (!d->info[0]) { y += info_box(PAD, y, cw, NULL, T("No details kept for this download."), F_SMALL, 500, TXT2, 3, 32) + 14; }
   else { const char *p = d->info, *e1 = strchr(p, '\n'); char addon[200], rest[900]; snprintf(addon, sizeof addon, "%.*s", e1 ? (int)(e1 - p) : (int)strlen(p), p); p = e1 ? e1 + 1 : p + strlen(p);
     const char *e2 = strchr(p, '\n'); char name[400]; snprintf(name, sizeof name, "%.*s", e2 ? (int)(e2 - p) : (int)strlen(p), p); p = e2 ? e2 + 1 : p + strlen(p); snprintf(rest, sizeof rest, "%s", p);
@@ -219,8 +280,8 @@ static void dli_draw(float a) { const Dl *d = ph_dl_get(dlInfo); if (!d) { ph_sh
     if (rest[0]) y += info_box(PAD, y, cw, T("DETAILS"), rest, F_SMALL, 500, WHITE_A(210), 30, 32) + 14; }
   if (d->file[0]) { const char *fn = strrchr(d->file, '/'); y += info_box(PAD, y, cw, T("FILE"), fn ? fn + 1 : d->file, F_SMALL, 500, TXT2, 6, 32) + 14; }
   dliV.max = y + dliV.pos - (y0 + h) + 40; if (dliV.max < 0) dliV.max = 0; gfx_clip_pop(); }
-static const PhSheet dliSheet = { dli_draw, NULL, NULL };
-static void dl_info_open(int i) { dlInfo = i; memset(&dliV, 0, sizeof dliV); ph_sheet_open(&dliSheet); }
+static const PhSheet dliSheet = { dli_draw, NULL, dli_gone };
+static void dl_info_open(int i) { dlInfo = i; dliDelArmed = 0; memset(&dliV, 0, sizeof dliV); ph_sheet_open(&dliSheet); }
 /* a swipe left on a card or a row: it follows the finger, a tick when it is far enough, let go there it slides away and is deleted */
 static float swipe(DlRow *r, float x, float y, float w, float h) { /* (its own drag state, kept with the row: the finger's system holds on to it) */
   r->s.free = 1; r->s.max = 0; if (!selMode && !r->gone) ph_drag(x, y, w, h, &r->s, 0);
@@ -284,7 +345,15 @@ static float dl_card(int i, float y, float ink) {
     float pw = 120, ph = 180, px = x + 15 + inset; int cg = grp && ph_dl_group_is_coll(d); const char *pst = d->poster; /* (a collection: its own poster and name, its films under it) */
     if (cg) { char ck[24]; const char *a0 = d->group + 5, *u = strchr(a0, '\x1f'); snprintf(ck, sizeof ck, "%.*s", u ? (int)(u - a0) : (int)strlen(a0), a0); const Coll *c = coll_get(ck); if (c && c->poster[0]) pst = c->poster; }
     GLuint t = pst[0] ? img_get_shaped(pst, (int)pw, (int)ph, 14, 2) : 0; if (!t || !ph_picture(t, px, y + 15, pw, ph, 14, WHITE_A(255))) ph_box(px, y + 15, pw, ph, 14);
-    int tvb = !grp && !selMode && d->state == DL_DONE && cast_connected(); /* a TV connected: Play on TV beside Play */ float tx = px + pw + 22, tw = x + w - tx - ((!grp && d->state != DL_DONE && d->url[0]) || tvb ? 170 : 96); int nl = text_draw_wrapped(cg ? ph_dl_group_name(d) : d->name, tx, y + 22, tw, cg ? 2 : 1 + !d->ep[0], F_BODY + 1, 800, TXT, 0, ALIGN_START, 34);
+    int tvb = !grp && !selMode && d->state == DL_DONE && cast_connected(); /* a TV connected: Play on TV beside Play */
+    int two = !grp && st != DL_DONE && d->state != DL_CHOOSING && d->url[0] && st != DL_FAILED && st != DL_NOSTREAM;
+#ifdef SB_MACOS
+    int hasInfo = !grp && !selMode;
+    float reserveR = (tvb || two) ? (hasInfo ? 258 : 170) : (hasInfo ? 186 : 96);
+#else
+    float reserveR = ((!grp && d->state != DL_DONE && d->url[0]) || tvb) ? 170 : 96;
+#endif
+    float tx = px + pw + 22, tw = x + w - tx - reserveR; int nl = text_draw_wrapped(cg ? ph_dl_group_name(d) : d->name, tx, y + 22, tw, cg ? 2 : 1 + !d->ep[0], F_BODY + 1, 800, TXT, 0, ALIGN_START, 34);
     char sub[200], c1[16]; if (grp) { snprintf(c1, sizeof c1, "%d", cnt); char r1[16], r2[16]; snprintf(r1, sizeof r1, "%d", emin); snprintf(r2, sizeof r2, "%d", emax);
       if (cg) snprintf(sub, sizeof sub, "%s", T1("{n} films", "n", c1)); else snprintf(sub, sizeof sub, "%s  \xc2\xb7  %s", d->group, emax - emin + 1 == ne && emin > 0 ? T2("Episodes {a}\xe2\x80\x93{b}", "a", r1, "b", r2) : T1("{n} episodes", "n", c1)); } else snprintf(sub, sizeof sub, "%s", d->ep);
     if (sub[0]) text_draw(sub, tx, y + 26 + nl * 34, F_SMALL, 600, TXT2, 0, tw, ALIGN_START);
@@ -303,8 +372,35 @@ static float dl_card(int i, float y, float ink) {
       else if (!warm && d->url[0] && st != DL_FAILED && st != DL_NOSTREAM) { float pz = R->paused.v, qx = bx - 78; /* coming: play now (white), and pause / go on beside it */
         gfx_circle(bx, by, 32, WHITE_A(240)); icon_draw("play", bx - 17, by - 17, 34, RGB(14, 12, 20)); hit_act(bx - 40, y, 80, h, dl_tap, i, 0);
         gfx_circle(qx, by, 28, WHITE_A(20)); gfx_opacity_push(1 - pz); icon_draw("p_pause", qx - 15, by - 15, 30, WHITE_A(235)); gfx_opacity_pop(); gfx_opacity_push(pz); icon_draw("ph_down", qx - 15, by - 15, 30, WHITE_A(235)); gfx_opacity_pop(); hit_act(qx - 34, by - 40, 68, 80, dl_pause_act, i, 0); }
-      else if (!warm) { float pz = R->paused.v; gfx_circle(bx, by, 36, WHITE_A(20)); gfx_opacity_push(1 - pz); icon_draw("p_pause", bx - 18, by - 18, 36, WHITE_A(235)); gfx_opacity_pop(); gfx_opacity_push(pz); icon_draw(st == DL_FAILED || st == DL_NOSTREAM ? "restart" : "play", bx - 18, by - 18, 36, WHITE_A(235)); gfx_opacity_pop(); } }
-    if (sx < 2) { int two = !grp && st != DL_DONE && !warm && d->url[0] && st != DL_FAILED && st != DL_NOSTREAM; hit_act(x, y, w - (grp ? 90 : two ? 170 : 0), h, grp ? grp_tap : dl_tap, i, 0); /* (its own two buttons on the right while it comes; else all of it plays) */ if (tvb) hit_act(x + w - 178, y + h / 2 - 46, 68, 80, dl_cast_act, i, 0); if (!grp && dl_held(x, y, w, h)) dl_info_open(i); }
+      else if (!warm) { float pz = R->paused.v; gfx_circle(bx, by, 36, WHITE_A(20)); gfx_opacity_push(1 - pz); icon_draw("p_pause", bx - 18, by - 18, 36, WHITE_A(235)); gfx_opacity_pop(); gfx_opacity_push(pz); icon_draw(st == DL_FAILED || st == DL_NOSTREAM ? "restart" : "play", bx - 18, by - 18, 36, WHITE_A(235)); gfx_opacity_pop(); }
+#ifdef SB_MACOS
+      if (hasInfo) {
+        float ix = (tvb || two) ? bx - 146 : bx - 74, ir = 26;
+        float ipk = press_hv(ix - ir, by - ir, 2 * ir, 2 * ir);
+        gfx_circle(ix, by, ir, WHITE_A(16 + (int)(26 * ipk + 12 * phHv)));
+        gfx_ring(ix - ir, by - ir, 2 * ir, 2 * ir, ir, 1, WHITE_A(30));
+        icon_draw("info", ix - 14, by - 14, 28, WHITE_A(225));
+      }
+#endif
+    }
+    if (sx < 2) {
+#ifdef SB_MACOS
+      float bx = x + w - 66, by = y + h / 2 - 6;
+      if (hasInfo) {
+        float ix = (tvb || two) ? bx - 146 : bx - 74;
+        hit_act(x, y, (ix - 34) - x, h, dl_tap, i, 0);
+        hit_act(ix - 30, by - 36, 60, 72, dl_info_act, i, 0);
+        if (st == DL_DONE) hit_act(bx - 42, y, 84, h, dl_tap, i, 0);
+        else if (!two) hit_act(bx - 42, y, 84, h, dl_tap, i, 0);
+      } else {
+        hit_act(x, y, w - (grp ? 90 : two ? 170 : 0), h, grp ? grp_tap : dl_tap, i, 0);
+      }
+      if (tvb) hit_act(x + w - 178, y + h / 2 - 46, 68, 80, dl_cast_act, i, 0);
+      if (!grp && dl_held(x, y, w, h)) dl_info_open(i);
+#else
+      hit_act(x, y, w - (grp ? 90 : two ? 170 : 0), h, grp ? grp_tap : dl_tap, i, 0); /* (its own two buttons on the right while it comes; else all of it plays) */ if (tvb) hit_act(x + w - 178, y + h / 2 - 46, 68, 80, dl_cast_act, i, 0); if (!grp && dl_held(x, y, w, h)) dl_info_open(i);
+#endif
+    }
     /* its episodes */
     if (ok > 0.004f) { float ry = y + h; int r = 0; for (int j = 0; j < n; j++) { const Dl *o = ph_dl_get(j); if (!same_grp(o, d)) continue;
         float rk = ok >= 0.999f ? 1 : clampf(ok * 1.5f - fminf((float)r, 5) * 0.1f, 0, 1); /* (opening: the first rows come in one after another; open: every row whole, the 16th of a season too, never faded to nothing) */ rk = 1 - (1 - rk) * (1 - rk); r++; DlRow *E = dr(o->vid); E->nconns = o->conns; dr_read(E, o->state == DL_DONE ? o->size : o->got, o->size, o->state == DL_RUNNING ? o->speed : 0, 0);
@@ -314,22 +410,51 @@ static float dl_card(int i, float y, float ink) {
         if (esx > 0.5f || E->lift.v > 0.01f) { if (E->lift.v > 0.01f) gfx_shadow(rx, ry + 6 * E->lift.v, rw, rh, 18, 18 * E->lift.v, BLACK_A((int)(110 * E->lift.v))); gfx_rrect(rx, ry, rw, rh, 18, SURF); } /* (solid while it moves: the red never shows through it) */
         int ep = is_sel(o); gfx_rrect(rx, ry, rw, rh, 18, ep && selMode ? col_alpha(ACC, 0.22f) : WHITE_A(8)); float ppk = press_hv(rx, ry, rw, rh); if (ppk > 0 && esx < 2) gfx_rrect(rx, ry, rw, rh, 18, WHITE_A((int)(14 * ppk)));
         float ex0 = rx + 24 + inset; if (sk > 0.01f) { float cx = rx + 16 + 22 * sk, cy = ry + rh / 2; gfx_opacity_push(sk); gfx_ring(cx - 13, cy - 13, 26, 26, 13, 2, ep ? ACC2 : WHITE_A(110)); if (ep) gfx_circle(cx, cy, 13, ACC2 | 0xff000000u); gfx_opacity_pop(); }
+        float cx = rx + rw - 44, cy = ry + rh / 2;
+        int eplay = o->state != DL_DONE && o->state != DL_CHOOSING && o->url[0] && o->state != DL_FAILED && o->state != DL_NOSTREAM;
+        int etv = !selMode && o->state == DL_DONE && cast_connected();
+#ifdef SB_MACOS
+        int hasEpInfo = !selMode;
+        float eix = (etv || eplay) ? cx - 120 : cx - 64;
+        float eRight = hasEpInfo ? eix - 34 : rx + rw - 164;
+#else
+        float eRight = rx + rw - 164;
+#endif
         rowEta[0] = 0;
         { const char *w2 = ph_dl_wait_word(o) ? ph_dl_wait_word(o) : st_word(o->state); float tw2 = text_draw(w2, ex0, ry + 50, F_TINY, 700, o->state == DL_NOSTREAM || o->state == DL_FAILED ? RGB(0xef, 0x8f, 0x8a) : o->state == DL_RUNNING ? ACC2 : TXT3, 0, rw * 0.5f, ALIGN_START);
-          if (E->size > 0) { text_draw("\xc2\xb7", ex0 + tw2 + 10, ry + 50, F_TINY, 700, TXT3, 0, 0, ALIGN_START); prog_line(E, o, ex0 + tw2 + 24, ry + 50, rx + rw - 160 - (ex0 + tw2 + 24), o->state, 1); } }
-        { float ew = rowEta[0] ? text_width(rowEta, F_TINY, 600, 0) + 16 : 0, right = rx + rw - 164; /* its name, and across from it its time left (clear of its ring) */
-          if (rowEta[0]) text_draw(rowEta, right, ry + 14 + (text_line_height(F_SMALL + 1) - text_line_height(F_TINY)) / 2.0f, F_TINY, 600, TXT3, 0, 0, ALIGN_END);
-          text_draw(cg ? o->name : o->ep, ex0, ry + 14, F_SMALL + 1, 700, TXT, 0, right - ew - ex0 - 8, ALIGN_START); } /* (a collection's row: its film's name) */
+          if (E->size > 0) { text_draw("\xc2\xb7", ex0 + tw2 + 10, ry + 50, F_TINY, 700, TXT3, 0, 0, ALIGN_START); prog_line(E, o, ex0 + tw2 + 24, ry + 50, eRight - (ex0 + tw2 + 24), o->state, 1); } }
+        { float ew = rowEta[0] ? text_width(rowEta, F_TINY, 600, 0) + 16 : 0; /* its name, and across from it its time left (clear of its ring) */
+          if (rowEta[0]) text_draw(rowEta, eRight, ry + 14 + (text_line_height(F_SMALL + 1) - text_line_height(F_TINY)) / 2.0f, F_TINY, 600, TXT3, 0, 0, ALIGN_END);
+          text_draw(cg ? o->name : o->ep, ex0, ry + 14, F_SMALL + 1, 700, TXT, 0, eRight - ew - ex0 - 8, ALIGN_START); } /* (a collection's row: its film's name) */
         /* its ring: fills as it comes; paused, the pause sign comes into it */
-        float cx = rx + rw - 44, cy = ry + rh / 2; float opr = E->size > 0 ? (float)((double)E->got / E->size) : 0; tween_to(&E->bar, opr, 1.0f, EASE_CSS_EASE); tween_tick(&E->bar, phDt); tween_to(&E->paused, o->state == DL_PAUSED || o->state == DL_FAILED ? 1 : 0, 0.3f, EASE_CSS_EASE); tween_tick(&E->paused, phDt); float pz = E->paused.v;
-        if (o->state != DL_DONE && o->state != DL_CHOOSING && o->url[0] && o->state != DL_FAILED && o->state != DL_NOSTREAM) { float px2 = cx - 64; gfx_circle(px2, cy, 22, WHITE_A(235)); icon_draw("play", px2 - 12, cy - 12, 24, RGB(14, 12, 20)); if (ok > 0.9f && esx < 2) hit_act(px2 - 30, ry, 60, rh, dl_tap, j, 0); } /* coming: play now */
-        int etv = !selMode && o->state == DL_DONE && cast_connected(); if (etv) { float px2 = cx - 64; gfx_circle(px2, cy, 22, WHITE_A(20)); icon_draw("ph_cast", px2 - 12, cy - 12, 24, WHITE_A(235)); } /* (a TV connected: Play on TV beside it) */
+        float opr = E->size > 0 ? (float)((double)E->got / E->size) : 0; tween_to(&E->bar, opr, 1.0f, EASE_CSS_EASE); tween_tick(&E->bar, phDt); tween_to(&E->paused, o->state == DL_PAUSED || o->state == DL_FAILED ? 1 : 0, 0.3f, EASE_CSS_EASE); tween_tick(&E->paused, phDt); float pz = E->paused.v;
+        if (eplay) { float px2 = cx - 64; gfx_circle(px2, cy, 22, WHITE_A(235)); icon_draw("play", px2 - 12, cy - 12, 24, RGB(14, 12, 20)); if (ok > 0.9f && esx < 2) hit_act(px2 - 30, ry, 60, rh, dl_tap, j, 0); } /* coming: play now */
+        if (etv) { float px2 = cx - 64; gfx_circle(px2, cy, 22, WHITE_A(20)); icon_draw("ph_cast", px2 - 12, cy - 12, 24, WHITE_A(235)); } /* (a TV connected: Play on TV beside it) */
+#ifdef SB_MACOS
+        if (hasEpInfo) {
+          float ir = 20, ipk = press_hv(eix - ir, cy - ir, 2 * ir, 2 * ir);
+          gfx_circle(eix, cy, ir, WHITE_A(16 + (int)(24 * ipk + 12 * phHv)));
+          gfx_ring(eix - ir, cy - ir, 2 * ir, 2 * ir, ir, 1, WHITE_A(30));
+          icon_draw("info", eix - 11, cy - 11, 22, WHITE_A(225));
+        }
+#endif
         if (o->state == DL_DONE) { gfx_circle(cx, cy, 24, WHITE_A(235)); icon_draw("play", cx - 14, cy - 14, 28, RGB(14, 12, 20)); } else if (o->state == DL_CHOOSING) spinner(cx, cy, 12);
         else { gfx_ring(cx - 22, cy - 22, 44, 44, 22, 3, WHITE_A(34)); uint32_t rc = col_mix(ACC2 | 0xff000000u, WHITE_A(150), pz); int qn = (int)(60 * E->bar.v); for (int q = 0; q <= qn && q <= 60; q++) { float an = q * 6 * (float)M_PI / 180; gfx_circle(cx + 20.5f * sinf(an), cy - 20.5f * cosf(an), 1.6f, rc); }
           gfx_opacity_push(pz); gfx_rrect(cx - 6, cy - 8, 4, 16, 2, WHITE_A(235)); gfx_rrect(cx + 2, cy - 8, 4, 16, 2, WHITE_A(235)); gfx_opacity_pop(); gfx_opacity_push(1 - pz); icon_draw("ph_down", cx - 11, cy - 11, 22, WHITE_A(200)); gfx_opacity_pop(); }
         gfx_scale_pop(); gfx_offset_pop(); gfx_clip_pop(); gfx_offset_pop(); gfx_opacity_pop();
         if (E->gone && app_now() - E->goneAt > 0.44) { char id[SB_ID], vid[SB_VID]; snprintf(id, sizeof id, "%s", o->id); snprintf(vid, sizeof vid, "%s", o->vid); E->gone = 0; E->sx = 0; del_vid(id, vid); toast(T("Deleted"), 1400, NULL); break; }
-        if (ok > 0.9f && esx < 2) { hit_act(rx, ry, rw - 100, rh, dl_tap, j, 0); hit_act(rx + rw - 76, ry, 76, rh, o->state == DL_DONE ? dl_tap : dl_pause_act, j, 0); if (etv) hit_act(cx - 64 - 30, ry, 60, rh, dl_cast_act, j, 0); if (dl_held(rx, ry, rw, rh)) dl_info_open(j); } ry += rowH * ok * (1 - colk); } }
+#ifdef SB_MACOS
+        if (ok > 0.9f && esx < 2) {
+          hit_act(rx, ry, (hasEpInfo ? (eix - 26) : (rx + rw - 100)) - rx, rh, dl_tap, j, 0);
+          if (hasEpInfo) hit_act(eix - 26, ry, 52, rh, dl_info_act, j, 0);
+          hit_act(rx + rw - 76, ry, 76, rh, o->state == DL_DONE ? dl_tap : dl_pause_act, j, 0);
+          if (etv) hit_act(cx - 64 - 30, ry, 60, rh, dl_cast_act, j, 0);
+          if (dl_held(rx, ry, rw, rh)) dl_info_open(j);
+        }
+#else
+        if (ok > 0.9f && esx < 2) { hit_act(rx, ry, rw - 100, rh, dl_tap, j, 0); hit_act(rx + rw - 76, ry, 76, rh, o->state == DL_DONE ? dl_tap : dl_pause_act, j, 0); if (etv) hit_act(cx - 64 - 30, ry, 60, rh, dl_cast_act, j, 0); if (dl_held(rx, ry, rw, rh)) dl_info_open(j); }
+#endif
+        ry += rowH * ok * (1 - colk); } }
     gfx_scale_pop(); gfx_offset_pop(); gfx_clip_pop(); }
   gfx_offset_pop(); gfx_opacity_pop(); return H + 16 * (1 - fold); }
 /* Select: the button at the top left, the bar over the tabs (all or none, delete what is picked) */
@@ -361,7 +486,7 @@ static void dl_draw(void) {
       text_draw(T("Drag left to delete (or use Select)"), mx + mw + 22, my + mh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, w - mw - 70, ALIGN_START);
       float hy = my + mh + 22, hp = (float)fmod(app_now(), 2.0) < 1.2 ? (float)(fmod(app_now(), 2.0) / 1.2) : 0; /* a finger held: a ring filling */
       gfx_circle(mx + mw / 2, hy + 28, 24, WHITE_A(20)); for (int q = 0; q <= 30; q++) { if (q > 30 * hp) break; float an = q * 12 * (float)M_PI / 180; gfx_circle(mx + mw / 2 + 22 * sinf(an), hy + 28 - 22 * cosf(an), 2.2f, ACC2 | 0xff000000u); } gfx_circle(mx + mw / 2, hy + 28, 9, WHITE_A(200));
-      text_draw(T("Click and hold one to see its stream"), mx + mw + 22, hy + 28 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, w - mw - 70, ALIGN_START);
+      text_draw(T("Right-click a download to see details or reveal in Finder"), mx + mw + 22, hy + 28 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, w - mw - 70, ALIGN_START);
 #else
       text_draw(T("Swipe left to delete"), mx + mw + 22, my + mh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, w - mw - 70, ALIGN_START);
       float hy = my + mh + 22, hp = (float)fmod(app_now(), 2.0) < 1.2 ? (float)(fmod(app_now(), 2.0) / 1.2) : 0; /* a finger held: a ring filling */

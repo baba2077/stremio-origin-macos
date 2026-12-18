@@ -324,6 +324,15 @@ static void mac_short_path(const char *p, char *out, size_t cap) {
   else
     snprintf(out, cap, "%s", p);
 }
+static void dl_open_folder_act(int a, int b) {
+  (void)a; (void)b;
+  const char *dir = store_get("dlDir", "");
+  char where[700];
+  if (*dir) snprintf(where, sizeof where, "%s", dir);
+  else snprintf(where, sizeof where, "%s/downloads", store_data_dir());
+  extern void macos_open_folder(const char *path);
+  macos_open_folder(where);
+}
 #endif
 static float dl_page(float y) {
   nseg = 0; { char got[700]; int r = pplat_folder_take(got, sizeof got); if (r > 0) { store_set("dlDir", got); toast(T("Downloads go there now"), 1800, NULL); } else if (r < 0) toast(T("That folder can\xe2\x80\x99t be written to"), 2400, NULL); } /* a folder picked */
@@ -393,11 +402,12 @@ static float dl_page(float y) {
   y += head(y, T("Mode")); grp(y, 1); seg_row(y, T("Download mode"), "dlMode", DLMODE, N(DLMODE), "fast", 0); y = grp_end();
   { int ord = !strcmp(store_get("dlMode", "fast"), "order"); int nl = text_draw_wrapped(ord ? T("Watch while it downloads.") : T("Quickest. Watching before it finishes plays online."), PAD + 12, y - 16, SB_W - 2 * PAD - 24, 3, F_SMALL, 500, TXT3, 0, ALIGN_START, 30); y += nl * 30 + 10; }
   /* where: one of them lit */
-  y += head(y, T("Location")); int rows = card[0] ? 3 : 2; grp(y, rows);
 #ifdef SB_MACOS
+  y += head(y, T("Location")); int rows = card[0] ? 3 : 2; grp(y, rows + 1);
   for (int i = 0; i < rows; i++) { const char *lb = i == 0 ? T("In the app") : i == 1 ? T("A folder on this Mac") : T("External drive"); char sub[700] = "";
     if (i == 1) { if (loc == 1) mac_short_path(dir, sub, sizeof sub); else snprintf(sub, sizeof sub, "%s", T("Choose a folder")); }
 #else
+  y += head(y, T("Location")); int rows = card[0] ? 3 : 2; grp(y, rows);
   for (int i = 0; i < rows; i++) { const char *lb = i == 0 ? T("In the app") : i == 1 ? T("A folder on the phone") : T("SD card"); char sub[700] = "";
     if (i == 1) { const char *em = loc == 1 ? strstr(dir, "/emulated/0/") : NULL; if (loc == 1) snprintf(sub, sizeof sub, "%s", em ? em + 12 : dir); else snprintf(sub, sizeof sub, "%s", T("Choose a folder")); }
 #endif
@@ -405,6 +415,10 @@ static float dl_page(float y) {
     if (sub[0]) { text_draw(sub, gx + gw - 26 - 60, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 600, i == loc ? ACC2 : TXT3, 0, gw * 0.42f, ALIGN_END); }
     float cx = gx + gw - 26 - 18, cy = y + RH / 2; gfx_ring(cx - 15, cy - 15, 30, 30, 15, 2, i == loc ? ACC2 : WHITE_A(70)); if (i == loc) gfx_circle(cx, cy, 8, ACC2 | 0xff000000u);
     hit_act(gx, y, gw, RH, loc_act, i, 0); y += RH; }
+#ifdef SB_MACOS
+  { char active[700], sh[700]; if (*dir) snprintf(active, sizeof active, "%s", dir); else snprintf(active, sizeof active, "%s/downloads", store_data_dir());
+    mac_short_path(active, sh, sizeof sh); rowSubOk = 1; act_row(y, "ph_ext", TINT_BLUE, T("Open downloads folder in Finder"), sh, dl_open_folder_act, 0); y += RH; }
+#endif
   y = grp_end();
   grp(y, 1); { row_base(y, NULL, 0, "", NULL, RH); text_draw(T("Delete all downloads"), gx + 26, y + RH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 700, RGB(0xef, 0x6b, 0x6b), 0, 0, ALIGN_START); hit_act(gx, y, gw, RH, delall_act, 0, 0); } y = grp_end();
   return y; }
@@ -764,10 +778,19 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
 #else
       const char *dataT = T("Uses more data, on mobile data too."); float dataH = pv && tsub.v > 0.005f ? (text_wrap_count(dataT, SB_W - 2 * PAD - 52, 2, F_SMALL - 2, 500, 0) * 28 + 6) * tsub.v : 0; /* (said under Previews while on: the data it takes) */
 #endif
+#ifdef SB_MACOS
+      extern int macos_edr_available(void);
+      int edrRow = macos_edr_available() ? 1 : 0;
+      grp_h(y, (5 + pv + edrRow) * RH + dataH + subH + limH);
+#else
       grp_h(y, (5 + pv) * RH + dataH + subH + limH);
+#endif
       sw_row(y, T("Auto-play next episode"), NULL, "enableNextVideo", 1); y += RH;
       ch_row(y, T("Skip intro and recap"), NULL, "skipIntro", SKIPO, N(SKIPO), "auto"); y += RH;
       ch_row(y, T("Seek step"), NULL, "seekStep", SEEK, N(SEEK), "10"); y += RH;
+#ifdef SB_MACOS
+      if (edrRow) { rowSubOk = 1; sw_row(y, T("HDR / XDR output"), T("Peak-brightness HDR on XDR displays"), "macHdrEdr", 1); y += RH; }
+#endif
       if (pv) { sw_row(y, T("Previews on the seek bar"), NULL, "seekPreviews", 1); y += RH; }
       if (dataH > 0.5f) { gfx_clip_push(gx, y - 14, gw, dataH + 14); gfx_opacity_push(tsub.v); text_draw_wrapped(dataT, gx + 26, y - 14, gw - 52, 2, F_SMALL - 2, 500, TXT3, 0, ALIGN_START, 28); gfx_opacity_pop(); gfx_clip_pop(); y += dataH; }
       if (subH > 0.5f) { /* "Previews for torrents": its parent's own sub-switch, indented, smaller, joined to it by a thin line, sliding out from under it */

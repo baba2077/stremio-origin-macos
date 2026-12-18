@@ -90,6 +90,7 @@ void gfx_tex_update(GLuint tex, const unsigned char *px, int x, int y, int w, in
    down: show it with v0 = 1, v1 = 0) */
 typedef struct { GLuint tex, fbo; int w, h; } GfxTarget;
 int  gfx_target_create(GfxTarget *t, int w, int h);   /* 0 when the driver cannot draw into textures */
+int  gfx_target_create_hdr(GfxTarget *t, int w, int h); /* RGBA16F HDR target (falls back to 8-bit) */
 void gfx_target_free(GfxTarget *t);
 unsigned gfx_frame(void);                             /* frames begun so far */
 void gfx_target_begin(GfxTarget *t, uint32_t clear);  /* what is drawn next goes into t, in layout units */

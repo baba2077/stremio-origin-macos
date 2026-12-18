@@ -53,7 +53,20 @@ static double savedAt;
    below when it is not there */
 static const sbdl_api *E_; static int eTried; static double eAt; /* when it started: it reloads its tasks for a moment */
 static const sbdl_api *eng(void) { if (eTried) return E_; eTried = 1;
-  const char *names[] = { "libsbdl.so", "build/phone-mac/libsbdl.dylib", "libsbdl.dylib" }; void *h = NULL; for (int i = 0; i < 3 && !h; i++) h = dlopen(names[i], RTLD_NOW);
+  void *h = NULL;
+#ifdef SB_MACOS
+  char *base = SDL_GetBasePath();
+  char p1[1024] = "", p2[1024] = "";
+  if (base) {
+    snprintf(p1, sizeof p1, "%s../MacOS/libsbdl.dylib", base);
+    snprintf(p2, sizeof p2, "%s../Frameworks/libsbdl.dylib", base);
+    SDL_free(base);
+  }
+  const char *names[] = { p1[0] ? p1 : NULL, p2[0] ? p2 : NULL, "@executable_path/libsbdl.dylib", "libsbdl.dylib", "build/macos/libsbdl.dylib", "build/phone-mac/libsbdl.dylib" };
+  for (int i = 0; i < (int)(sizeof names / sizeof names[0]) && !h; i++) if (names[i]) h = dlopen(names[i], RTLD_NOW);
+#else
+  const char *names[] = { "libsbdl.so", "build/phone-mac/libsbdl.dylib", "libsbdl.dylib" }; for (int i = 0; i < 3 && !h; i++) h = dlopen(names[i], RTLD_NOW);
+#endif
   if (!h) { fprintf(stderr, "[dl] no engine (%s): the plain downloader\n", dlerror()); return NULL; }
   sbdl_get_fn g = (sbdl_get_fn)dlsym(h, "sbdl_get"); const sbdl_api *a = g ? g() : NULL; if (!a || a->api() != SBDL_API_VERSION) { fprintf(stderr, "[dl] engine of another version\n"); return NULL; }
   char dir[700]; snprintf(dir, sizeof dir, "%s/dlengine", store_data_dir()); mkdir(dir, 0755); 

@@ -324,6 +324,7 @@ void phone_back_card(float *k, float *tx, float *ty, float *alpha, float ox, flo
 static void back_tick(void) { tween_tick(&backT, phDt); tween_tick(&backGo, phDt); if (backGoing && backGo.v > 0.995f) { extern int phoneSwipeBack; backGoing = 0; phoneSwipeBack = 1; tween_set(&backT, 0); app_back(); } }
 /* the panel: a card of glass floating over the page, its handle at the top; it rises in, follows the finger down */
 double ph_last_press(void) { return F.t0; } /* when the last (or current) finger touched */
+int ph_right_click(void) { return F.down && F.rc; }
 /* a sheet that draws its own card (one shape, its own ground): the dim, the pull, the touch shield; no glass of ours
    under it (whose rim would show round its card). Gives its top; its card is the same place (12 in, h - INS_B + 10 tall) */
 int ph_sheet_shown(void) { return sheet || (closing && sheetA.v > 0.001f); } /* (a sheet drawn this frame: open, or still going) */
@@ -338,15 +339,22 @@ static float sheet_top(float ch, float e, float pulled) { float m = 12; if (!ph_
 float sheet_panel_bare(float h, float a) {
   float m = 12, e = 1 - powf(1 - a, 3), pulled = pull.pos < 0 ? -pull.pos : 0, ch = h - INS_B + 10, y = sheet_top(ch, e, pulled);
   float dimK = a * (1 - (pulled / (ch + 1)) * 0.8f); { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(130 * dimK))); hit_act(0, 0, SB_W, SB_H, dim_act, 0, 0); if (c) col_on(); }
-  hit_shield(m, y, SB_W - 2 * m, ch); dragFloor[cur] = nDrag[cur]; ph_drag_pull(0, 0, SB_W, SB_H, &pull); ph_drag_pull(m, y, SB_W - 2 * m, ch, &pull); return y; } /* (a finger anywhere while it is open moves the sheet, never the page under it) */
+  hit_shield(m, y, SB_W - 2 * m, ch); dragFloor[cur] = nDrag[cur];
+#ifndef SB_MACOS
+  ph_drag_pull(0, 0, SB_W, SB_H, &pull); ph_drag_pull(m, y, SB_W - 2 * m, ch, &pull);
+#endif
+  return y; } /* (a finger anywhere while it is open moves the sheet, never the page under it) */
 /* a sheet with no card at all (Rate a few): the page dimmed and shut off under it, nothing pulled */
 void sheet_cover(float a) { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(236 * a))); hit_shield(0, 0, SB_W, SB_H); /* (deep: the page's own bars never show through) */ if (c) col_on(); dragFloor[cur] = nDrag[cur]; }
 static void sheet_glass(float top, int moving);
 float sheet_panel(float h, float a) {
   float m = 12, e = 1 - powf(1 - a, 3), pulled = pull.pos < 0 ? -pull.pos : 0, ch = h - INS_B + 10, y = sheet_top(ch, e, pulled);
   float dimK = a * (1 - (pulled / (ch + 1)) * 0.8f); { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(130 * dimK))); hit_act(0, 0, SB_W, SB_H, dim_act, 0, 0); sheet_glass(y > 0 ? y : 0, a < 0.999f || pulled > 0.5f); if (c) col_on(); } lglass_old(m, y, SB_W - 2 * m, ch, 44, RGBA(20, 18, 28, 196)); hit_shield(m, y, SB_W - 2 * m, ch);
-  dragFloor[cur] = nDrag[cur]; ph_drag_pull(0, 0, SB_W, SB_H, &pull); ph_drag_pull(m, y, SB_W - 2 * m, ch, &pull);
+  dragFloor[cur] = nDrag[cur];
+#ifndef SB_MACOS
+  ph_drag_pull(0, 0, SB_W, SB_H, &pull); ph_drag_pull(m, y, SB_W - 2 * m, ch, &pull);
   if (!ph_tablet()) gfx_rrect(SB_W / 2 - 30, y + 14, 60, 6, 3, WHITE_A(70)); /* (its handle: a phone's; a tablet's card has none) */
+#endif
   return y;
 }
 /* a list of choices */
@@ -354,7 +362,15 @@ static struct { char title[128]; char l[14][128]; int n, cur, wt[14]; void (*pic
 static void ch_act(int i, int b) { (void)b; ph_sheet_close(); if (CH.pick) CH.pick(i); }
 static void ch_draw(float a) {
   float rowH = 92, listH = CH.n * rowH, maxList = SB_H * 0.6f; if (listH > maxList) listH = maxList; float h = 116 + listH + INS_B + 24, y = sheet_panel(h, a), x0 = 12 + 20, xw = SB_W - 2 * x0;
+#ifdef SB_MACOS
+  text_draw(CH.title, SB_W / 2, y + 40, F_BODY + 2, 800, TXT, -0.2f, SB_W - 2 * PAD - 120, ALIGN_CENTER);
+  { float cr = 26, ccx = SB_W - PAD - cr, ccy = y + 54; float cpk = press_hv(ccx - cr, ccy - cr, 2 * cr, 2 * cr);
+    gfx_circle(ccx, ccy, cr, WHITE_A(16 + (int)(24 * cpk + 12 * phHv))); gfx_ring(ccx - cr, ccy - cr, 2 * cr, 2 * cr, cr, 1, WHITE_A(30));
+    icon_draw("ph_x", ccx - 13, ccy - 13, 26, WHITE_A(225));
+    hit_act(ccx - cr - 8, ccy - cr - 8, 2 * cr + 16, 2 * cr + 16, dim_act, 0, 0); }
+#else
   text_draw(CH.title, SB_W / 2, y + 40, F_BODY + 2, 800, TXT, -0.2f, SB_W - 2 * PAD, ALIGN_CENTER);
+#endif
   float top = y + 100; gfx_clip_push(0, top, SB_W, listH); CH.v.max = CH.n * rowH - listH; scroll_tick(&CH.v); ph_drag(0, top, SB_W, listH, &CH.v, 1);
   gfx_rrect(x0, top - CH.v.pos, xw, CH.n * rowH, 26, WHITE_A(10)); /* the list's own group, as on a phone's settings */
   for (int i = 0; i < CH.n; i++) { float ry = top + i * rowH - CH.v.pos; if (ry + rowH < top || ry > top + listH) continue; int on = i == CH.cur;
@@ -978,7 +994,7 @@ void phone_mouse(int type, int button, float nx, float ny, unsigned ts, int ctrl
    last frame left it; its light eases in, the one it left eases out */
 static SbRect hovCur, hovOld, hovCand, hovHit; static float hovA, hovOldA; static int hovCandOn, hovHitOn;
 static int box_same(SbRect a, float x, float y, float w, float h) { return a.w > 0 && fabsf(x - a.x) < 2 && fabsf(y - a.y) < 2 && fabsf(w - a.w) < 2 && fabsf(h - a.h) < 2; }
-static int hover_live(void) { return PT.on && !PT.btn && !F.down && !kbRing && !player_shown(); }
+static int hover_live(void) { return PT.on && !PT.btn && !F.down && !kbRing && (!player_shown() || app_overlay == &sheetHost); }
 float ph_hover(float x, float y, float w, float h) { if (phGhost || phOut || (hovA <= 0 && hovOldA <= 0 && !hovHitOn)) return 0; scr_rect(&x, &y, &w, &h);
   if (hover_live() && hovHitOn && inside(PT.x, PT.y, x, y, w, h) && !(sheetShown && !sheetDrawing) && !(sideShown && !sideDrawing) && !(in_bar(PT.y) && !barDrawing && !sheet && !app_overlay)) {
     float ix = fminf(x + w, hovHit.x + hovHit.w) - fmaxf(x, hovHit.x), iy = fminf(y + h, hovHit.y + hovHit.h) - fmaxf(y, hovHit.y);
@@ -994,7 +1010,7 @@ static void ptr_tick(void) { const Hit *t = hover_live() ? hit_at(PT.x, PT.y) : 
   { void pplat_pointer_cursor(int hand); int ph = hovHitOn;
     if (player_shown() && app_overlay != &sheetHost) { extern int phone_player_hover(float x, float y); ph = phone_player_hover(PT.x, PT.y); }
     pplat_pointer_cursor(hover_live() && ph); }
-  { void pplat_pointer_hide(int hide); static int was; int hide = 0; if (player_shown()) { extern int phone_player_pointer_hidden(void); hide = phone_player_pointer_hidden(); } if (hide != was) { was = hide; pplat_pointer_hide(hide); fprintf(stderr, "[pointer] %s\n", hide ? "hidden over the film" : "shown"); } } } /* (iOS's own pointer: away only over a film playing with its controls away) */
+  { void pplat_pointer_hide(int hide); static int was; int hide = 0; if (player_shown() && app_overlay != &sheetHost) { extern int phone_player_pointer_hidden(void); hide = phone_player_pointer_hidden(); } if (hide != was) { was = hide; pplat_pointer_hide(hide); fprintf(stderr, "[pointer] %s\n", hide ? "hidden over the film" : "shown"); } } } /* (iOS's own pointer: away only over a film playing with its controls away) */
 __attribute__((weak)) void pplat_pointer_hide(int hide) { (void)hide; }
 __attribute__((weak)) void pplat_pointer_cursor(int hand) { (void)hand; }
 __attribute__((weak)) int pplat_wheel_precise(void) { return 0; }
@@ -1119,7 +1135,15 @@ void phone_ring_draw(void) {
   gfx_ring(x - o, y - o, w + 2 * o, h + 2 * o, rr + o, 3, col_alpha(col_mix(ACC2 | 0xff000000u, 0xffffffffu, 0.5f), 0.95f * KF.ga)); }
 static void key_back(void) { /* Esc: what is open closes, else one step back (Home: to its top, never the exit question) */
   if (sideOpen) { side_close(0, 0); return; } if (qpOpen) { qp_close(0, 0); return; }
-  if (!app_overlay && !sheet && SCR == SCR_HOME && !app_can_back()) { if (screens[SCR] && screens[SCR]->key) screens[SCR]->key(K_BACK); return; }
+  if (!app_overlay && !sheet && SCR == SCR_HOME && !app_can_back()) {
+#ifdef SB_MACOS
+    extern int macos_is_native_fullscreen(void);
+    extern void macos_toggle_fullscreen(void);
+    if (macos_is_native_fullscreen()) { macos_toggle_fullscreen(); return; }
+#endif
+    if (screens[SCR] && screens[SCR]->key) screens[SCR]->key(K_BACK);
+    return;
+  }
   app_key(K_BACK, 1, 0); app_key(K_BACK, 0, 0); }
 static int key_down(SDL_Keycode sy, int cmd, int sh, int other, int rep) {
   extern Screen searchLayer; int film = player_shown() && app_overlay != &sheetHost, edit = ph_editing(), app = SCR != SCR_LOGIN && app_splash_done && (!app_overlay || app_overlay == &sheetHost || app_overlay == &searchLayer); /* (Who's watching, the sign-in: no places to go to) */
@@ -1135,7 +1159,22 @@ static int key_down(SDL_Keycode sy, int cmd, int sh, int other, int rep) {
     if (sy >= SDLK_1 && sy <= SDLK_4) { if (sideOpen) side_close(0, 0); tab_set((int)(sy - SDLK_1), 0); return 1; }
     if (sy == SDLK_COMMA) { if (sideOpen) side_close(0, 0); if (ph_search_on()) ph_search_close(); if (SCR != SCR_SET) { ph_sheet_close(); app_go(SCR_SET, NULL, 0); } return 1; }
     if (sy == SDLK_LEFTBRACKET) { key_back(); return 1; } return 0; }
-  if (film) { extern int phone_player_hwkey(int sym, int shift); if (sy == SDLK_ESCAPE) { if (!rep) { app_key(K_BACK, 1, 0); app_key(K_BACK, 0, 0); } return 1; } return phone_player_hwkey((int)sy, sh); } /* (Esc: a panel, then the film) */
+  if (film) { extern int phone_player_hwkey(int sym, int shift);
+    if (sy == SDLK_ESCAPE) {
+      if (!rep) {
+#ifdef SB_MACOS
+        extern int phone_player_back(void);
+        extern int macos_is_native_fullscreen(void);
+        extern int macos_fs_transitioning(void);
+        extern void macos_toggle_fullscreen(void);
+        if (phone_player_back()) return 1;
+        if (macos_is_native_fullscreen() || macos_fs_transitioning()) { macos_toggle_fullscreen(); return 1; }
+#endif
+        app_key(K_BACK, 1, 0); app_key(K_BACK, 0, 0);
+      }
+      return 1;
+    }
+    return phone_player_hwkey((int)sy, sh); } /* (Esc: a panel, then the film) */
   if (edit || other) return 0; /* typing in a field: its own keys (the arrows its caret, Return, Esc) */
   if (sy == SDLK_ESCAPE) {
 #if defined(SB_MAC) && !defined(SB_MACOS)

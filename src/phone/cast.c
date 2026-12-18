@@ -619,7 +619,11 @@ static int rmMorph; /* the remote pulled down while a title plays: it shrinks to
 static float gsW = -1, gsX = 12, gsPW; /* the panel's width when it hugs what is on it (the remote sideways), else the whole sheet; where it was drawn */
 static float glass_sheet(float h, float a) { float y = sheet_panel_bare(h, a), m = 12, ch = h - INS_B + 10, pw = gsW > 0 ? fminf(gsW, SB_W - 2 * m) : SB_W - 2 * m, px = (SB_W - pw) / 2; gsX = px; gsPW = pw; if (rmMorph) return y;
   extern void ph_liquid_sheet(float x, float y, float w, float h, float r, int moving); ph_liquid_sheet(px, y, pw, ch, 46, a < 0.999f); gfx_rrect(px, y, pw, ch, 46, RGBA(14, 12, 20, 165)); gfx_ring(px, y, pw, ch, 46, 1, WHITE_A(30));
-  if (!ph_tablet()) gfx_rrect(SB_W / 2 - 34, y + 14, 68, 6, 3, WHITE_A(70)); return y; } /* (its handle: a phone's; a tablet's card or popover has none) */
+#ifndef SB_MACOS
+  if (!ph_tablet()) gfx_rrect(SB_W / 2 - 34, y + 14, 68, 6, 3, WHITE_A(70)); /* (its handle: a phone's; a tablet's card or popover has none) */
+#endif
+  return y; }
+static void sh_close_act(int a, int b) { (void)a; (void)b; pplat_haptic_k(HK_TICK, 0.4f); ph_sheet_close(); }
 /* ---- the sheet: the TVs (cards in the app's own look, each line crossfading as it changes); pairing: the code ---- */
 static void tv_act(int i, int b) { (void)b; pthread_mutex_lock(&mu); int st = i < ntv ? tvs[i].state : 0; pthread_mutex_unlock(&mu);
   if (st == S_CONNECTING || st == S_WAKING || st == S_OPENING || st == S_ALLOW || st == S_PAIR || st == S_PIN) return; /* (already on its way) */
@@ -690,12 +694,24 @@ static void sh_draw(float a) {
   float rowH = 92, gap = 10, cw = SB_W - 2 * PAD, hList = 140 + (n ? n * (rowH + gap) : 180) + 96 + INS_B, hPad = lastMd >= 0 ? 140 + pad_h(lastMd) + 40 + INS_B : hList, want = hList + (hPad - hList) * pk2;
   if (shH < 0 || a < 0.05f) shH = want; shH += (want - shH) * clampf(phDt * 14, 0, 1); float h = shH, y = glass_sheet(h, a);
   float in = ease_apply(EASE_OUT, clampf(a, 0, 1)); gfx_opacity_push(in);
-  /* the head: the cast sign, its title, refresh; one line, centred on the same height */
+  /* the head: the cast sign, its title, refresh (and close on macOS); one line, centred on the same height */
+#ifdef SB_MACOS
+  float hy = y + 70; text_draw(T("Cast to TV"), PAD, hy - text_line_height(F_H2 - 4) / 2.0f, F_H2 - 4, 800, TXT, -0.3f, cw - 170, ALIGN_START);
+  { float cr = 30, ccx = SB_W - PAD - cr, ccy = hy; float cpk = press_hv(ccx - cr, ccy - cr, 2 * cr, 2 * cr);
+    gfx_circle(ccx, ccy, cr, WHITE_A(16 + (int)(24 * cpk + 12 * phHv))); gfx_ring(ccx - cr, ccy - cr, 2 * cr, 2 * cr, cr, 1, WHITE_A(30));
+    icon_draw("ph_x", ccx - 15, ccy - 15, 30, WHITE_A(225));
+    hit_act(ccx - cr - 10, ccy - cr - 10, 2 * cr + 20, 2 * cr + 20, sh_close_act, 0, 0); }
+#else
   float hy = y + 70; text_draw(T("Cast to TV"), PAD, hy - text_line_height(F_H2 - 4) / 2.0f, F_H2 - 4, 800, TXT, -0.3f, cw - 90, ALIGN_START); /* its title, on the refresh's line */
+#endif
   if (pk2 > 0.01f && lastMd >= 0) { gfx_opacity_push(pk2); gfx_offset_push(0, 24 * (1 - pk2)); if (lastMd == PAD_HEX) pad_hex_draw(y + 140, cw); else pad_draw(lastMd, y + 140, cw); gfx_offset_pop(); gfx_opacity_pop(); }
   if (md >= 0 && pk2 > 0.99f) { gfx_opacity_pop(); return; }
   if (pk2 < 0.99f) gfx_opacity_push(1 - pk2); else { gfx_opacity_pop(); return; }
+#ifdef SB_MACOS
+  { float r = 30, cx = SB_W - PAD - 3 * r - 14, cy = hy; float pk = press_hv(cx - r, cy - r, 2 * r, 2 * r); gfx_circle(cx, cy, r, WHITE_A(16 + (int)(24 * pk + 12 * phHv))); gfx_ring(cx - r, cy - r, 2 * r, 2 * r, r, 1, WHITE_A(30));
+#else
   { float r = 30, cx = SB_W - PAD - r, cy = hy; int pr = ph_pressed(cx - r, cy - r, 2 * r, 2 * r); gfx_circle(cx, cy, r, WHITE_A(pr ? 40 : 16));
+#endif
     { static float ang; static Tween spT; tween_to(&spT, sc ? 1 : 0, 0.3f, EASE_WEB); tween_tick(&spT, phDt); ang += phDt * 300 * spT.v; if (spT.v < 0.01f) ang = 0; else if (!sc && fmodf(ang, 360) > 350) ang = 0; /* looking: the button itself turns (no other loader), easing in and out */
       icon_draw_rot("st_sync", cx - 16, cy - 16, 32, WHITE_A(210), sc || spT.v > 0.01f ? ang : 0); } if (md < 0) hit_act(cx - r - 10, cy - r - 10, 2 * r + 20, 2 * r + 20, again_act, 0, 0); }
   float ry = y + 132;
@@ -944,7 +960,16 @@ static void rm_draw(float a) {
   /* the TV: its name, and Disconnect */
   { float ch = 56, nw = fminf(text_width(name, F_SMALL, 700, 0), cw * 0.55f), cwid = nw + 18 + 32 + 12 + 22; gfx_rrect(x0, y + 30, cwid, ch, ch / 2, col_alpha(ACC, 0.18f)); icon_draw("ph_cast_on", x0 + 18, y + 30 + ch / 2 - 16, 32, ACC2 | 0xff000000u);
     text_draw(name, x0 + 18 + 32 + 12, y + 30 + ch / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, TXT, 0, nw, ALIGN_START);
-    const char *dl = T("Disconnect"); float pw = text_width(dl, F_SMALL - 1, 700, 0) + 34, px = x0 + cw - pw; int pr = ph_pressed(px, y + 30, pw, ch); text_draw(dl, px + pw / 2, y + 30 + ch / 2 - text_line_height(F_SMALL - 1) / 2.0f, F_SMALL - 1, 700, WHITE_A(pr ? 240 : 150), 0, 0, ALIGN_CENTER); hit_act(px - 8, y + 22, pw + 16, ch + 16, off_act, 0, 0); }
+#ifdef SB_MACOS
+    float cr = 28, ccx = x0 + cw - cr, ccy = y + 30 + ch / 2; float cpk = press_hv(ccx - cr, ccy - cr, 2 * cr, 2 * cr);
+    gfx_circle(ccx, ccy, cr, WHITE_A(16 + (int)(24 * cpk + 12 * phHv))); gfx_ring(ccx - cr, ccy - cr, 2 * cr, 2 * cr, cr, 1, WHITE_A(30));
+    icon_draw("ph_x", ccx - 14, ccy - 14, 28, WHITE_A(225));
+    hit_act(ccx - cr - 8, ccy - cr - 8, 2 * cr + 16, 2 * cr + 16, sh_close_act, 0, 0);
+    const char *dl = T("Disconnect"); float pw = text_width(dl, F_SMALL - 1, 700, 0) + 34, px = x0 + cw - 2 * cr - 14 - pw;
+#else
+    const char *dl = T("Disconnect"); float pw = text_width(dl, F_SMALL - 1, 700, 0) + 34, px = x0 + cw - pw;
+#endif
+    int pr = ph_pressed(px, y + 30, pw, ch); text_draw(dl, px + pw / 2, y + 30 + ch / 2 - text_line_height(F_SMALL - 1) / 2.0f, F_SMALL - 1, 700, WHITE_A(pr ? 240 : 150), 0, 0, ALIGN_CENTER); hit_act(px - 8, y + 22, pw + 16, ch + 16, off_act, 0, 0); }
   static Tween idT; tween_to(&idT, idle ? 1 : 0, 0.4f, EASE_WEB); tween_tick(&idT, phDt); float ik = idT.v;
   /* nothing plays: the TV's home, the app's glows drifting under its name */
   if (ik > 0.001f) { float cy0 = y + head, ch = idleH; gfx_opacity_push(ik); orbs_step(&rmOrbs, phDt, 1, 1, 2.6f); gfx_rrect(x0, cy0, cw, ch, 30, WHITE_A(8)); orbs_draw_in(&rmOrbs, 0.85f, x0, cy0, cw, ch, 30); gfx_ring(x0, cy0, cw, ch, 30, 1, WHITE_A(22));

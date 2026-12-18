@@ -70,7 +70,7 @@ fi
 
 GITREV=$(git -C "$ROOT" rev-parse --short=10 HEAD 2>/dev/null || echo unknown)$(git -C "$ROOT" diff --quiet HEAD -- src 2>/dev/null || echo "+$(git -C "$ROOT" diff HEAD -- src | shasum | cut -c1-6)")
 VER="$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$ROOT/macos/appinfo.json" | head -1)"
-VER="${VER:-1.2.3}"
+VER="${VER:-1.2.4}"
 
 DEFS="-DSB_MAC=1 -DSB_MACOS=1 -DSB_PHONE=1 -DSB_GITREV=\"$GITREV\" -DSB_APP_ID=\"app.stremioorigin.macos\" -DSB_VERSION=\"$VER\" -DSB_REPO=\"stremio-origin-macos\" -DSB_PKG_PREFIX=\"Stremio-Origin-\" -DSB_PKG_SUFFIX=\"-macos-$ARCH.dmg\""
 [ "${SB_RELEASE:-0}" = 1 ] && DEFS="$DEFS -DSB_RELEASE=1"
@@ -214,7 +214,7 @@ for f in $CORE "$ROOT"/src/ui/*.c $SCREENS "$ROOT"/src/main.c "$ROOT"/src/phone/
 done
 wait_jobs
 
-FW="-framework Cocoa -framework OpenGL -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework QuartzCore -framework IOKit -framework MediaPlayer -framework UserNotifications -framework Network"
+FW="-framework Cocoa -framework OpenGL -framework AVFoundation -framework AVKit -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework QuartzCore -framework IOKit -framework MediaPlayer -framework UserNotifications -framework Network"
 $CXX $OPT -fobjc-arc -Wl,-dead_strip -Wl,-rpath,@executable_path/../Frameworks -o "$B/StremioOrigin" \
   "${OBJS[@]}" "$B/tp/libass.a" "$B/tp/libtp.a" $SDL_LIBS $FW -lcurl -liconv -lz
 
@@ -239,6 +239,17 @@ if [ -n "$FF_PREFIX" ]; then
   fi
 fi
 
+# ---- Native multi-connection download engine (libsbdl.dylib) ----
+if [ ! -f "$B/libsbdl.dylib" ] || [ "$ROOT/tools/macos/sbdl_mac.c" -nt "$B/libsbdl.dylib" ] || [ "$ROOT/src/phone/sbdl.h" -nt "$B/libsbdl.dylib" ]; then
+  echo "== libsbdl.dylib (macOS $ARCH)"
+  $CC $OPT -std=c11 -D_GNU_SOURCE -D_DARWIN_C_SOURCE -fPIC -shared -fvisibility=hidden \
+    -I"$ROOT/src" -I"$TP/cjson" \
+    "$ROOT/tools/macos/sbdl_mac.c" "$TP/cjson/cJSON.c" \
+    -lcurl -lpthread \
+    -Wl,-install_name,@executable_path/libsbdl.dylib \
+    -o "$B/libsbdl.dylib"
+fi
+
 # ---- App Icon ----
 if [ ! -f "$B/AppIcon.icns" ] || [ "$ROOT/tools/macos/make-icon.py" -nt "$B/AppIcon.icns" ]; then
   python3 "$ROOT/tools/macos/make-icon.py" "$B/AppIcon.icns"
@@ -254,6 +265,9 @@ chmod +x "$APP/Contents/MacOS/StremioOrigin"
 
 if [ -f "$B/libsbdts.dylib" ]; then
   cp "$B/libsbdts.dylib" "$APP/Contents/MacOS/libsbdts.dylib"
+fi
+if [ -f "$B/libsbdl.dylib" ]; then
+  cp "$B/libsbdl.dylib" "$APP/Contents/MacOS/libsbdl.dylib"
 fi
 
 # Bundle SDL2 (and SDL3 if sdl2-compat) so the .app runs cleanly
@@ -290,7 +304,7 @@ rsync -a --delete "$ROOT/assets/" "$APP/Contents/Resources/assets/"
 sed -e "s/@VERSION@/$VER/g" -e "s/@BUILD@/$GITREV/g" "$ROOT/macos/Info.plist" > "$APP/Contents/Info.plist"
 
 # Ad-hoc code sign every nested dylib and the bundle for Apple Silicon / Gatekeeper
-for d in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/MacOS/libsbdts.dylib"; do
+for d in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/MacOS/libsbdts.dylib" "$APP/Contents/MacOS/libsbdl.dylib"; do
   [ -f "$d" ] && [ ! -L "$d" ] && codesign --force --sign - "$d" 2>/dev/null
 done
 codesign --force --deep --sign - "$APP"

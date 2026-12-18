@@ -569,12 +569,71 @@ extern const char *player_backdrop(void);
 static float airX;
 static void a_air(int a, int b) { (void)a; (void)b; keep(); pplat_haptic_k(HK_TICK, 0.5f); pplat_air_pick(airX - TOPR, TOPY - TOPR, 2 * TOPR, 2 * TOPR); }
 static float airL; /* the AirPlay button's left edge this frame (0: not there) */
+#ifdef SB_MACOS
+static struct { float x, y, w, h; const char *tip; int below; } macTips[20];
+static int macTipN;
+static void mac_tip_add(float x, float y, float w, float h, const char *tip, int below) {
+  if (macTipN < 20 && tip && *tip) {
+    macTips[macTipN].x = x; macTips[macTipN].y = y;
+    macTips[macTipN].w = w; macTips[macTipN].h = h;
+    macTips[macTipN].tip = tip; macTips[macTipN].below = below;
+    macTipN++;
+  }
+}
+static const char *mac_pill_tip(int kind) {
+  extern int macos_is_native_fullscreen(void);
+  switch (kind) {
+    case 1: return T("Episodes (E)");
+    case 2: return T("Sources");
+    case 4: return T("Subtitles & Audio (S)");
+    case 6: return T("Playback speed ([ / ])");
+    case 7: return T("Next episode (Shift+N)");
+    case 8: return T("Picture size (V)");
+    case 9: return T("Channels");
+    case 10: return macos_is_native_fullscreen() ? T("Exit full screen (F)") : T("Full screen (F)");
+    case 11: return T("Play from beginning (0)");
+    default: return NULL;
+  }
+}
+static void mac_tip_draw(float osdA) {
+  static Tween tA; static char lastTxt[64]; static float lastCx, lastY; static int lastBelow;
+  float hx, hy; int found = -1;
+  if (osdA > 0.5f && !panel && !locked && ph_pointer(&hx, &hy)) {
+    for (int i = macTipN - 1; i >= 0; i--) {
+      if (hx >= macTips[i].x && hy >= macTips[i].y && hx < macTips[i].x + macTips[i].w && hy < macTips[i].y + macTips[i].h) {
+        found = i; break;
+      }
+    }
+  }
+  if (found >= 0) {
+    snprintf(lastTxt, sizeof lastTxt, "%s", macTips[found].tip);
+    lastCx = macTips[found].x + macTips[found].w * 0.5f;
+    lastBelow = macTips[found].below;
+    lastY = lastBelow ? (macTips[found].y + macTips[found].h + 14.0f) : (macTips[found].y - 14.0f - 42.0f);
+  }
+  tween_to(&tA, found >= 0 ? 1.0f : 0.0f, found >= 0 ? 0.14f : 0.12f, EASE_CSS_EASE);
+  tween_tick(&tA, phDt);
+  if (tA.v <= 0.02f || !lastTxt[0]) return;
+  float tw = text_width(lastTxt, 22, 700, 0) + 32.0f, th = 42.0f;
+  float tx = clampf(lastCx - tw * 0.5f, 20.0f, SB_W - 20.0f - tw);
+  float ty = clampf(lastY, 16.0f, SB_H - 16.0f - th);
+  gfx_opacity_push(tA.v * osdA);
+  gfx_rrect(tx, ty, tw, th, th * 0.5f, BLACK_A(185));
+  gfx_ring(tx, ty, tw, th, th * 0.5f, 1.0f, WHITE_A(50));
+  text_draw(lastTxt, tx + tw * 0.5f, ty + th * 0.5f - text_line_height(22) / 2.0f, 22, 700, WHITE_A(245), 0, 0, ALIGN_CENTER);
+  gfx_opacity_pop();
+}
+#endif
 static void air_button(void) {
   int ab = pplat_air_button(); static Tween xT, aT; float want = dlSlotL > 0 ? dlSlotL - 20 - TOPR : DLX; /* (left of the download's button or its card; in its place when there is none) */
   if (aT.v < 0.01f) tween_set(&xT, want); tween_to(&xT, want, 0.3f, EASE_CSS_EASE); tween_tick(&xT, phDt);
   int on = ab && !dlOpen && dlOpenT.v < 0.05f; airL = on ? want - TOPR : 0;
   tween_to(&aT, on ? 1 : 0, 0.25f, EASE_CSS_EASE); tween_tick(&aT, phDt); if (aT.v < 0.01f) return; /* (the download's card open over it: away) */
-  airX = xT.v; gfx_opacity_push(aT.v); circle(airX, TOPY, TOPR, "ph_airplay", ab == 2, aT.v > 0.5f ? a_air : NULL, 0); gfx_opacity_pop(); } /* (lit: AirPlay chosen) */
+  airX = xT.v; gfx_opacity_push(aT.v); circle(airX, TOPY, TOPR, "ph_airplay", ab == 2, aT.v > 0.5f ? a_air : NULL, 0); gfx_opacity_pop();
+#ifdef SB_MACOS
+  if (aT.v > 0.5f) mac_tip_add(airX - TOPR - 14, TOPY - TOPR - 14, 2 * TOPR + 28, 2 * TOPR + 28, T("AirPlay"), 1);
+#endif
+} /* (lit: AirPlay chosen) */
 /* ---- iPad: the film in a window of its own (src/phone/ios/film_ios.m): its button left of AirPlay's, there when
    iPadOS can open another window of the app and a film plays here (not a channel, a trailer or a film on a TV); the
    app's window then browses. Phones never have it ---- */
@@ -585,7 +644,11 @@ static void win_button(void) {
   int on = pplat_film_window_can() && player_live() && !live_now() && !player_is_trailer() && !dlOpen && dlOpenT.v < 0.05f; /* (pplat_film_window_can: not while the film is on a TV) */
   if (aT.v < 0.01f) tween_set(&xT, want); tween_to(&xT, want, 0.3f, EASE_CSS_EASE); tween_tick(&xT, phDt);
   tween_to(&aT, on ? 1 : 0, 0.25f, EASE_CSS_EASE); tween_tick(&aT, phDt); if (aT.v < 0.01f) return;
-  gfx_opacity_push(aT.v); circle(xT.v, TOPY, TOPR, "ph_window", 0, aT.v > 0.5f ? a_win : NULL, 0); gfx_opacity_pop(); }
+  gfx_opacity_push(aT.v); circle(xT.v, TOPY, TOPR, "ph_window", 0, aT.v > 0.5f ? a_win : NULL, 0); gfx_opacity_pop();
+#ifdef SB_MACOS
+  if (aT.v > 0.5f) mac_tip_add(xT.v - TOPR - 14, TOPY - TOPR - 14, 2 * TOPR + 28, 2 * TOPR + 28, T("Mini-player (P)"), 1);
+#endif
+}
 static void ext_layer(void) {
   static char name[96]; static int st; static Tween onA, noteA; char nm[96] = ""; float a = locked ? 0 : uiA.v * (1 - panA.v);
   int s = pplat_ext_film(nm, sizeof nm, ui_on() || panel); if (s) { st = s; snprintf(name, sizeof name, "%s", nm[0] ? nm : T("your TV")); }
@@ -623,9 +686,15 @@ static void title_draw(float x, float maxW) {
   if (ageLbl[0] && fx < x + maxW - 60) { float w = text_width(ageLbl, 20, 800, 0) + 18, h = text_line_height(27) + 2; gfx_ring(fx, fy - 1, w, h, 7, 1.5f, WHITE_A((int)(170 * ta))); text_draw(ageLbl, fx + 9, fy + h / 2 - text_line_height(20) / 2.0f - 1, 20, 800, WHITE_A((int)(220 * ta)), 0, 0, ALIGN_LEFT); } /* the age: a small outlined badge */
 }
 
+#ifdef SB_MACOS
+static float barY(void) { extern int macos_mini_player_on(void); return macos_mini_player_on() ? SB_H - 30.0f : SB_H - 168 - PM(); } /* (the pills under it at SB_H - 118) */
+static float barX0(void) { extern int macos_mini_player_on(void); return macos_mini_player_on() ? 28.0f : 160 + PM(); }
+static float barX1(void) { extern int macos_mini_player_on(void); return macos_mini_player_on() ? SB_W - 28.0f : SB_W - 160 - PM(); }
+#else
 static float barY(void) { return SB_H - 168 - PM(); } /* (the pills under it at SB_H - 118) */
 static float barX0(void) { return 160 + PM(); }
 static float barX1(void) { return SB_W - 160 - PM(); }
+#endif
 /* ---- skip intro / recap, and at the credits: watch them or the next episode, bottom right (over the bar when the
    controls are up, near the edge when not); the one that acts by itself fills up as it counts down ---- */
 extern int player_prompt(const char **b0, const char **b1, float *fill); extern void player_prompt_go(int i);
@@ -682,7 +751,37 @@ static void marks_credits_draw(float osd) {
     text_draw(word, x + pad + d + 16 + (1 - e) * 18, y + h / 2 - text_line_height(28) / 2.0f, 28, 800, WHITE_A(245), 0, 0, ALIGN_LEFT); gfx_opacity_pop(); }
   gfx_clip_pop(); gfx_opacity_pop(); }
 void phone_player_draw(void) {
-  nhit = 0; nholds = 0; { static char last[16]; const char *m = phone_fit_only() ? "fit" : player_aspect(); if (strcmp(m, last)) { snprintf(last, sizeof last, "%s", m); void video_size_mode(const char *mode); video_size_mode(m); } } /* the picture's size: libVLC's own scaling */ int play = !player_paused() || seekHeld; /* (a seek holding the film: it plays on after) */
+  nhit = 0; nholds = 0;
+#ifdef SB_MACOS
+  macTipN = 0;
+#endif
+  { static char last[16]; const char *m = phone_fit_only() ? "fit" : player_aspect(); if (strcmp(m, last)) { snprintf(last, sizeof last, "%s", m); void video_size_mode(const char *mode); video_size_mode(m); } } /* the picture's size: libVLC's own scaling */ int play = !player_paused() || seekHeld; /* (a seek holding the film: it plays on after) */
+#ifdef SB_MACOS
+  { extern int macos_mini_player_on(void);
+    if (macos_mini_player_on()) {
+      if (ui_on() && play && !panel && !G.on && app_now() > hideAt) ui_show(0);
+      tween_tick(&uiA, phDt);
+      float ma = uiA.v;
+      if (ma > 0.01f) {
+        gfx_opacity_push(ma);
+        gfx_rrect_v(0, 0, SB_W, 120, 0, BLACK_A(165), BLACK_A(0));
+        gfx_rrect_v(0, SB_H - 96, SB_W, 96, 0, BLACK_A(0), BLACK_A(175));
+        float r = 34.0f, padX = 28.0f, cyT = 28.0f + r;
+        circle(padX + r, cyT, r, "ph_window", 0, a_win, 0);
+        circle(SB_W - padX - r, cyT, r, "ph_x", 0, a_back, 0);
+        circle(SB_W * 0.5f, SB_H * 0.5f, 64.0f, play ? "p_pause" : "p_play", 0, a_play, 0);
+        double d = player_dur(), pt = player_time();
+        float pd = d > 0 ? clampf((float)(pt / d), 0, 1) : 0;
+        float x0 = 28.0f, bw = SB_W - 56.0f, by = SB_H - 30.0f;
+        gfx_rrect(x0, by - 4, bw, 8, 4, WHITE_A(70));
+        gfx_rrect(x0, by - 4, bw * pd, 8, 4, ACC);
+        gfx_circle(x0 + bw * pd, by, 10, WHITE_A(250));
+        gfx_opacity_pop();
+      }
+      return;
+    }
+  }
+#endif
   { extern int player_failed(void); int lv = player_live();
     if (!lv && !locked) { if (player_failed()) { if (!ui_on()) ui_show(1); keep(); } else if (ui_on() && !panel) ui_show(0); } /* the first loading is the title's art, its logo and line alone: no controls over it (a failure brings them back, for Back and Sources) */ }
   { float hx, hy; if (ph_pointer(&hx, &hy) && ui_on() && app_now() - ptrAt < 60 && (hy > barY() - 70 || hy < fmaxf(170 + PM(), TOPY + TOPR + 48))) keep(); } /* (the pointer resting on the controls: they stay) */
@@ -714,6 +813,7 @@ void phone_player_draw(void) {
 #ifdef SB_MACOS
     { float backX = 48 + PM() + TOPR;
       circle(backX, TOPY, TOPR, "ph_back", 0, a_back, 0);
+      mac_tip_add(backX - TOPR - 14, TOPY - TOPR - 14, 2 * TOPR + 28, 2 * TOPR + 28, T("Back (Esc)"), 1);
       title_draw(backX + TOPR + 28, fmaxf(120, SB_W - 680 - PM() - (2 * TOPR + 28))); }
 #else
     gfx_rrect(SB_W / 2 - 36, 14, 72, 8, 4, WHITE_A(130)); /* a handle at the top: a swipe down closes it */
@@ -721,6 +821,11 @@ void phone_player_draw(void) {
 #endif
     { int cs = cast_icon_state(); if (cs == 0) gfx_opacity_push(0.5f); circle(TVX, TOPY, TOPR, cs == 3 ? "ph_cast_on" : "ph_cast", 0, a_tv, 0); /* (connected: the TV-connected icon, nothing else) */ if (cs == 0) gfx_opacity_pop();
       if (cs == 2) { float ph = fmodf((float)app_now(), 1.2f) / 1.2f, rr = TOPR + 4 + 14 * ph; gfx_ring(TVX - rr, TOPY - rr, 2 * rr, 2 * rr, rr, 2.5f, col_alpha(ACC2 | 0xff000000u, 0.7f * (1 - ph))); } } circle(LOCKX, TOPY, TOPR, "lock", 0, a_lock, 0);
+#ifdef SB_MACOS
+    mac_tip_add(TVX - TOPR - 14, TOPY - TOPR - 14, 2 * TOPR + 28, 2 * TOPR + 28, T("Cast to TV"), 1);
+    mac_tip_add(LOCKX - TOPR - 14, TOPY - TOPR - 14, 2 * TOPR + 28, 2 * TOPR + 28, T("Lock controls"), 1);
+    if (dlMode > 0 && !dlOpen) mac_tip_add(DLX - TOPR - 14, TOPY - TOPR - 14, 2 * TOPR + 28, 2 * TOPR + 28, T("Download"), 1);
+#endif
     dlSlotL = 0; { Item it_; char v_[SB_VID]; const Stream *s_; if (player_now(&it_, v_, sizeof v_, &s_) && !strncmp(s_->url, "file:", 5)) { /* playing a download: where the download button would be, a quiet glass capsule saying it plays from the phone (no connection needed); a tap opens Downloads */
         dlMode = 0; const char *lb = ph_td("On this phone", "On this iPad"); float th = 2 * TOPR * 0.78f, tw2 = text_width(lb, 24, 700, 0), cw2 = 22 + 30 + 10 + tw2 + 24, cx2 = DLX + TOPR - cw2, cy2 = TOPY - th / 2;
         pglass(cx2, cy2, cw2, th, th / 2, BLACK_A(70), BLACK_A(115), 0, 0); gfx_ring(cx2, cy2, cw2, th, th / 2, 1.5f, WHITE_A(40));
@@ -826,9 +931,16 @@ void phone_player_draw(void) {
 #else
         PFn fn = K[i] == 7 ? a_next : K[i] == 8 ? a_size : a_panel;
 #endif
-        { if (K[i] == 8) pillLK = aspK.v; float pw_ = pill(x, y, I[i], L[i], lit || (K[i] == 6 && fabsf(speed - 1) > 0.01f) || (K[i] == 8 && strcmp(player_aspect(), "fit")), fn, K[i]); /* lit too: a speed or a size other than the usual */ if (K[i] >= 0 && K[i] < 10) pillR[K[i]] = rect(x, y, pw_, 78); x += pw_ + 14; } } }
+        { if (K[i] == 8) pillLK = aspK.v; float pw_ = pill(x, y, I[i], L[i], lit || (K[i] == 6 && fabsf(speed - 1) > 0.01f) || (K[i] == 8 && strcmp(player_aspect(), "fit")), fn, K[i]); /* lit too: a speed or a size other than the usual */ if (K[i] >= 0 && K[i] < 10) pillR[K[i]] = rect(x, y, pw_, 78);
+#ifdef SB_MACOS
+          mac_tip_add(x, y - 10, pw_, 98, mac_pill_tip(K[i]), 0);
+#endif
+          x += pw_ + 14; } } }
     gfx_opacity_pop();
     gfx_offset_pop(); gfx_opacity_pop(); }
+#ifdef SB_MACOS
+  mac_tip_draw(a * (1 - seekK.v));
+#endif
   if (waitA.v * (1 - seekK.v) > 0.01f) { float cx = SB_W / 2, cy = SB_H / 2 - 20; gfx_opacity_push(waitA.v * (1 - seekK.v)); /* (seeking with previews: the picture has the middle) */ gfx_circle(cx, cy, 86, BLACK_A((int)(115 * fmaxf(a, 0.6f)))); spinner(cx, cy, 52); /* (its disc never thinner than without the controls: no gap as they fade in) */ gfx_opacity_pop(); } /* on its own: with the controls or without */
   { void ph_glass_picture_live(const unsigned char *rgba, int w, int h); int frost = panA.v > 0.01f || dlyA.v > 0.01f; /* the glass: the film copied a quarter size as often as the copies come back, while anything of the player's shows */
     if ((a > 0.01f || frost) && player_live()) { void video_snap_ask(int w, int h); int video_snap_take(unsigned char *rgba, int cap, int *w, int *h);
@@ -1043,11 +1155,21 @@ int phone_player_finger(const SDL_Event *e) {
     if (panel) { a_back(0, 0); return 1; } /* a tap beside the panel puts it away */
     { extern int player_failed(void); extern void player_try_next(void); if (player_failed()) { player_try_next(); return 1; } }
     /* a double tap on a side: 10 s that way (taps that follow add 10 more) */
-    static double lastUp; static float lastX; int side = x < SB_W * 0.35f ? -1 : x > SB_W * 0.65f ? 1 : 0;
+    static double lastUp; static float lastX, lastY; int side = x < SB_W * 0.35f ? -1 : x > SB_W * 0.65f ? 1 : 0;
     { if (live_now()) side = 0; } /* (live: nothing to jump) */
+#ifdef SB_MACOS
+    if (now - lastUp < 0.32 && hypotf(x - lastX, y - lastY) < 48) {
+      extern int macos_mini_player_on(void);
+      extern void macos_mini_player_set(int on);
+      extern void macos_toggle_fullscreen(void);
+      if (macos_mini_player_on()) macos_mini_player_set(0);
+      else macos_toggle_fullscreen();
+      lastUp = 0; return 1;
+    }
+#endif
     if (side && can_seek() && now - lastUp < 0.3 && (lastX < SB_W * 0.35f ? -1 : lastX > SB_W * 0.65f ? 1 : 0) == side) {
       hold_for_seek(); player_seek_dir(side); seekAt = app_now(); jumpDir = side; jumps = jumps && jumpDir == side ? jumps + 1 : 1; jumpAt = app_now(); tween_to(&jumpA, 1, 0.12f, EASE_OUT); lastUp = 0; return 1; }
-    lastUp = now; lastX = x;
+    lastUp = now; lastX = x; lastY = y;
     ui_show(!ui_on()); return 1; }
   return 1;
 }
@@ -1092,6 +1214,20 @@ int phone_player_hwkey(int sym, int shift) {
 #ifdef SB_MACOS
   if (sym == SDLK_f) { extern void macos_toggle_fullscreen(void); macos_toggle_fullscreen(); return 1; }
   if (sym == SDLK_i) { ui_show(!ui_on()); return 1; }
+  if (sym == SDLK_0 || sym == SDLK_HOME) { a_restart(0, 0); return 1; }
+  if (sym == SDLK_LEFTBRACKET || sym == SDLK_RIGHTBRACKET) {
+    int ci = 2; for (int k = 0; k < 6; k++) if (fabsf(SPEEDS[k] - speed) < 0.05f) { ci = k; break; }
+    ci += (sym == SDLK_RIGHTBRACKET ? 1 : -1);
+    if (ci < 0) ci = 0; if (ci > 5) ci = 5;
+    a_speed(ci, 0);
+    char b[32]; snprintf(b, sizeof b, "Speed %g\xc3\x97", speed); toast(b, 1200, NULL); keep(); return 1;
+  }
+  if (sym == SDLK_BACKSLASH) { a_speed(2, 0); toast(T("Speed 1\xc3\x97"), 1200, NULL); keep(); return 1; }
+  if (sym == SDLK_n && shift) { if (player_has_next()) a_next(0, 0); return 1; }
+  if (sym == SDLK_s) { ui_show(1); a_panel(4, 0); return 1; }
+  if (sym == SDLK_e) { if (player_has_eps()) { ui_show(1); a_panel(1, 0); } return 1; }
+  if (sym == SDLK_v) { a_size(0, 0); return 1; }
+  if (sym == SDLK_p) { if (pplat_film_window_can()) a_win(0, 0); return 1; }
 #else
   if (sym == SDLK_f) { ui_show(!ui_on()); return 1; }
 #endif

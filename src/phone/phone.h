@@ -118,6 +118,7 @@ float sheet_panel_bare(float h, float a); /* (the sheet draws its own card) */
 void   ph_press_cancel(void);        /* things appeared under a finger still down: none of them shows pressed */
 void   ph_logo_ahead(const Item *it);  /* the title page's logo asked now (a card touched): it is there when the page opens */
 double ph_last_press(void);
+int    ph_right_click(void);
 void  ph_hold_mark(void);           /* a hold just opened something under the finger */
 int   ph_hold_finger(void);         /* the finger now is still that hold's: its taps pick nothing */
 void  ph_glass_grab_still(int fresh); /* the page under a menu: blurred while it opens, then kept */

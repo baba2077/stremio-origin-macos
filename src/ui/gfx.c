@@ -603,6 +603,25 @@ int gfx_target_create(GfxTarget *t, int w, int h) {
   if (!ok) { fprintf(stderr, "[gfx] offscreen target %dx%d unavailable\n", w, h); gfx_target_free(t); return 0; }
   t->w = w; t->h = h; return 1;
 }
+int gfx_target_create_hdr(GfxTarget *t, int w, int h) {
+#ifdef SB_MACOS
+  gfx_flush(); memset(t, 0, sizeof *t);
+  glGenTextures(1, &t->tex); glBindTexture(GL_TEXTURE_2D, t->tex);
+  glTexImage2D(GL_TEXTURE_2D, 0, 0x881A /* GL_RGBA16F */, w, h, 0, GL_RGBA, 0x140B /* GL_HALF_FLOAT */, NULL);
+  treg_add(t->tex, w, h, 8);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glGenFramebuffers(1, &t->fbo); glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
+  int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  glBindFramebuffer(GL_FRAMEBUFFER, curFbo);
+  curTex = 0;
+  if (ok) { t->w = w; t->h = h; return 1; }
+  fprintf(stderr, "[gfx] HDR target %dx%d unavailable, falling back to 8-bit\n", w, h);
+  gfx_target_free(t);
+#endif
+  return gfx_target_create(t, w, h);
+}
 void gfx_target_free(GfxTarget *t) { if (t->fbo) glDeleteFramebuffers(1, &t->fbo); if (t->tex) gfx_tex_free(t->tex); memset(t, 0, sizeof *t); }
 static struct { GLuint fbo; int on, surfW, surfH, nclip, nopac, noff, nsc; float scl, curOpac, curOx, curOy, curSx, curSy, curSox, curSoy; Clip curClip, clips[16]; float opac[16], offx[16], offy[16], scx[16], scy[16], sox[16], soy[16], scOx[16], scOy[16]; } savedS[4]; /* (targets drawn inside targets: each one's caller put back as it ends) */
 /* a blur pass: src (a target's texture, w x h texels) drawn over the whole of dst, blurred along one axis; spread

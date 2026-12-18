@@ -77,6 +77,7 @@ static void st_info(const Stream *st, StInfo *o) { memset(o, 0, sizeof *o);
   if (size[0]) L += snprintf(o->stats + L, sizeof o->stats - L, "%s%s", L ? "  \xc2\xb7  " : "", size);
   if (from[0]) L += snprintf(o->stats + L, sizeof o->stats - L, "%s%s", L ? "  \xc2\xb7  " : "", from);
   if (flags[0] && L < sizeof o->stats) snprintf(o->stats + L, sizeof o->stats - L, "%s%s", L ? "  \xc2\xb7  " : "", flags); }
+static void st_close_act(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
 static void st_draw(float a) { ph_fly_ready(&S.it);
   float h = SB_H - INS_T - 60, y = sheet_panel(h, a), cw = SB_W - 2 * PAD;
   /* the title: its logo, else its name */
@@ -88,6 +89,12 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
     char line[400]; snprintf(line, sizeof line, "%s%s%s%s%s", dlMode ? T("Choose what to download") : "", dlMode && (S.ep[0] || w[0]) ? "  \xc2\xb7  " : "", S.ep, S.ep[0] && w[0] ? "  \xc2\xb7  " : "", w); int epPill = !dlMode && strchr(S.vid, ':'); /* an episode: its line at the left, the Watched pill at its right (never over the logo) */
     if (line[0]) { gfx_opacity_push(w[0] && !dlMode && !S.ep[0] ? wA.v : 1); if (epPill) text_draw(line, PAD, y + 178 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 600, TXT2, 0, cw - 300, ALIGN_START); else text_draw(line, SB_W / 2, y + 172, F_SMALL, 600, TXT2, 0, cw, ALIGN_CENTER); gfx_opacity_pop(); } }
   /* the cast button: on a TV instead (lit while connected: what is picked here plays there) */
+#ifdef SB_MACOS
+  { float cr = 34, ccx = PAD + cr, ccy = y + 66; float cpk = press_hv(ccx - cr, ccy - cr, 2 * cr, 2 * cr);
+    gfx_circle(ccx, ccy, cr, WHITE_A(16 + (int)(24 * cpk + 12 * phHv))); gfx_ring(ccx - cr, ccy - cr, 2 * cr, 2 * cr, cr, 1, WHITE_A(30));
+    icon_draw("ph_x", ccx - 17, ccy - 17, 34, WHITE_A(225));
+    hit_act(ccx - cr - 10, ccy - cr - 10, 2 * cr + 20, 2 * cr + 20, st_close_act, 0, 0); }
+#endif
   { int cs = cast_icon_state(); float r = 34, cx = SB_W - PAD - r, cy = y + 66; int pr = ph_pressed(cx - r, cy - r, 2 * r, 2 * r); if (cs == 0) gfx_opacity_push(0.5f);
     gfx_circle(cx, cy, r, WHITE_A(pr ? 34 : 16)); gfx_ring(cx - r, cy - r, 2 * r, 2 * r, r, 1, WHITE_A(30)); icon_draw(cs == 3 ? "ph_cast_on" : "ph_cast", cx - 18, cy - 18, 36, WHITE_A(cs == 3 ? 245 : 220)); /* (connected: the TV-connected icon, nothing else) */ if (cs == 0) gfx_opacity_pop();
     if (cs == 2) { float ph = fmodf((float)app_now(), 1.2f) / 1.2f, rr = r + 4 + 12 * ph; gfx_ring(cx - rr, cy - rr, 2 * rr, 2 * rr, rr, 2.5f, col_alpha(ACC2 | 0xff000000u, 0.7f * (1 - ph))); }
@@ -292,14 +299,20 @@ void ph_menu_show(const Item *it) {
   M.it = *it; M.n = 0; M.openAt = app_now(); const cJSON *m = sb_meta_cached(it->type, it->id); if (!m) sb_meta(it->type, it->id, on_mmeta, NULL);
   mAge[0] = 0; mAgeSess++; rating_get(it->type, it->id, on_mage, (void *)(uintptr_t)mAgeSess);
   if (it->ep) m_add(A_STREAMS, "play", T("Streams")); else m_add(A_PLAY, "play", T(it->cw ? "Resume" : "Play"));
-#if defined(SB_IOS) || defined(SB_MAC)
+#ifdef SB_MACOS
+  { int pplat_film_window_can(void); if (!it->ep && pplat_film_window_can()) m_add(A_NEWWIN, "ph_window", T("Play in mini-player")); }
+#elif defined(SB_IOS) || defined(SB_MAC)
   { int pplat_film_window_can(void); if (!it->ep && pplat_film_window_can()) m_add(A_NEWWIN, "ph_window", T("Open in new window")); } /* (an iPad that can open another window of the app: the film in its own) */
 #endif
   m_add(A_DL, "ph_down", T("Download")); /* right after Play */
   if (!it->ep && best_on()) m_add(A_PICK, "lib_sort", T("Choose a stream")); /* Play takes the best fit: the list is one step away */
   CwInfo ci; if (lib_cw_info(it, &ci) && (!it->ep || !strcmp(ci.vid, it->videoId))) m_add(A_RESTART, "restart", T("Watch from the beginning"));
   m_add(A_LIB, lib_has(it->id) ? "minus" : "plus", T(lib_has(it->id) ? "Remove from Library" : "Add to Library")); /* (among the first, as the TV) */
+#ifdef SB_MACOS
+  if (!it->ep && (it->cw || SCR != SCR_DETAIL)) m_add(A_DETAILS, "info", T("Details"));
+#else
   if (it->cw && !it->ep) m_add(A_DETAILS, "info", T("Details")); /* (Continue Watching only: a tap on its card may start the player; elsewhere a tap opens the page already) */
+#endif
   m_add(A_SEEN, lib_is_marked_watched(it) ? "eyeOff" : "eye", T(lib_is_marked_watched(it) ? "Mark as unwatched" : "Mark as watched"));
   if (SB_TASTE_MARKS && !strncmp(it->id, "tt", 2)) m_add(A_MARKS, "tm_none", ""); /* (Taste: Love, Like, Not for me) */
   if (SB_TASTE_MORE && !it->ep) m_add(A_MORE, "similar", T("More like this"));
@@ -427,7 +440,9 @@ static void epd_draw(float a) { ph_fly_ready(&E.it);
     if (!bt || !ph_picture(bt, 12, y, pw, ph2, 44, WHITE_A(255))) gfx_rrect(12, y, pw, ph2, 44, col_alpha(C0, 0.3f));
     gfx_rrect(12, y, pw, ph2, 44, BLACK_A(70)); gfx_rrect_v(12, y, pw, ph2 * 0.5f, 44, BLACK_A(60), BLACK_A(0));
     gfx_rrect_v(12, y + ph2 * 0.35f, pw, ph2 * 0.65f + 1, 0, col_alpha(sh0, 0), sh0);
+#ifndef SB_MACOS
     if (!ph_tablet()) gfx_rrect(SB_W / 2 - 30, y + 14, 60, 6, 3, WHITE_A(170)); /* (a tablet's card: no handle) */
+#endif
     float lw = SB_W * 0.5f, lh = 86, asp = 0; GLuint lt = E.logo[0] ? img_get(E.logo, (int)lw, (int)lh, &asp) : 0; float ly = y + 54;
     if (lt && asp > 0) { float w = lh * asp, h2 = lh; if (w > lw) { w = lw; h2 = w / asp; } gfx_shadow(SB_W / 2 - w / 2, ly + (lh - h2) / 2 + 6, w, h2, 8, 30, BLACK_A(90)); gfx_image(lt, SB_W / 2 - w / 2, ly + (lh - h2) / 2, w, h2, 0, WHITE_A(255), 0, 0, 1, 1); }
     else text_draw_wrapped(E.it.name, SB_W / 2, ly + 14, cw, 2, F_H2, 900, TXT, -0.4f, ALIGN_CENTER, 40);
