@@ -49,6 +49,7 @@ extern void (*app_card_menu_hook)(const Item *it); /* the card menu */
 extern void (*app_play_hook)(const Stream *s, const char *type, const char *id, const char *vid, int fromStart); /* the player */
 void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 void app_play_from_start(const Item *it);
+int  app_take_from_start(const char *id, const char *vid);
 void app_open_external(const char *url, const char *name);  /* an addon's outside link: a stremio:///detail page here, else a code for the phone */
 void app_refresh_boards(void);        /* the library changed: the boards rebuild */
 extern int app_splash_done;

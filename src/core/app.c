@@ -81,15 +81,21 @@ void app_launch_params(const char *json) {
 int (*app_resume_hook)(const Item *it);
 void (*app_card_menu_hook)(const Item *it);
 void (*app_play_hook)(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
-void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) { if (!s->url[0]) { app_open_external(s->ext, s->name); return; } if (btr_under()) btr_handover(); else btr_release(); /* a trailer on: the player's art comes over it, then it goes */ /* one decoder: the background trailer lets go first */ if (app_play_hook) app_play_hook(s, type, id, vid, fromStart); else toast(T("Could not play"), 2000, NULL); }
 static char fromStartOnce[160];
+int app_take_from_start(const char *id, const char *vid) {
+  if (!fromStartOnce[0] || !id || !*id) return 0;
+  char key[160]; snprintf(key, sizeof key, "%s|%s", id, vid && *vid ? vid : id);
+  if (!strcmp(fromStartOnce, key)) { fromStartOnce[0] = 0; return 1; }
+  return 0;
+}
+void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) { if (app_take_from_start(id, vid)) fromStart = 1; if (!s->url[0]) { app_open_external(s->ext, s->name); return; } if (btr_under()) btr_handover(); else btr_release(); /* a trailer on: the player's art comes over it, then it goes */ /* one decoder: the background trailer lets go first */ if (app_play_hook) app_play_hook(s, type, id, vid, fromStart); else toast(T("Could not play"), 2000, NULL); }
 /* "Watch from the beginning": the next play of this title/episode ignores the saved position */
 void app_play_from_start(const Item *it) {
   CwInfo ci; const char *vid = it->videoId[0] ? it->videoId : (lib_cw_info(it, &ci) ? ci.vid : it->id);
   snprintf(fromStartOnce, sizeof fromStartOnce, "%s|%s", it->id, vid);
   Stream st; if (sb_resume_stream(it->id, vid, &st)) { app_play(&st, it->type, it->id, vid, 1); return; }
   if (best_on()) { fprintf(stderr, "[app] from the beginning: no stream kept for %s on this TV, the best one from the start\n", vid); player_cast_best(it->type, it->id, vid, 0); return; } /* (none kept here, watched elsewhere: the best stream, straight in, as Play does) */
-  if (it->ep) { extern void detail_open_streams(const char *vid); detail_open_streams(vid); return; }
+  if (it->ep || SCR == SCR_DETAIL) { extern void detail_open_streams(const char *vid); detail_open_streams(vid); return; }
   DetailParams p; memset(&p, 0, sizeof p); p.it = *it; if (strcmp(vid, it->id)) snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid); p.openStreams = 1; app_go(SCR_DETAIL, &p, 0);
 }
 static Scr backStack[8]; static float backX[8], backY[8]; static int nback;  /* with where each screen was left from */

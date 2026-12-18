@@ -130,6 +130,16 @@ static void resume_act(int a, int b) { (void)a; (void)b; if (hold_ended()) retur
   if (best_on()) { player_choose_best(it.type, it.id, ci.vid); return; } /* (the player picks up where it stopped) */
   char nm[300] = ""; for (int k = 0; k < D.ne; k++) if (!strcmp(D.eps[k].id, ci.vid)) snprintf(nm, sizeof nm, "S%d E%d  %s", D.eps[k].sn, D.eps[k].ep, D.eps[k].name);
   ph_streams_show(&it, ci.vid, nm[0] ? nm : NULL); } /* no stream kept: its streams, for the same film or episode */
+static void restart_act(int a, int b) { (void)a; (void)b; if (hold_ended()) return;
+  Item it = D.it;
+  if (is_series()) {
+    int k = place_k();
+    if (k >= 0) snprintf(it.videoId, sizeof it.videoId, "%s", D.eps[k].id);
+  } else {
+    snprintf(it.videoId, sizeof it.videoId, "%s", it.id);
+  }
+  app_play_from_start(&it);
+}
 /* Download: as Play (the best fit when on, else the streams), the film or the episode it is at */
 /* Download held: its streams, to choose the one to download (as Play held: the streams to play) */
 static void dl_streams(void) { if (!D.gotMeta) return; if (!is_series()) { ph_streams_download(&D.it, D.it.id, NULL); return; } int k = place_k(); if (k >= 0) { char nm[300]; ep_name(k, nm, sizeof nm); ph_streams_download(&D.it, D.eps[k].id, nm); } }
@@ -382,28 +392,28 @@ static void draw(void) { ph_fly_ready(&D.it);
      Download, My List, Trailer, Watched, Similar. All there from the start (no row that grows as things arrive) */
   { static Scroll pv; float h = 76, gap = 12, x = PAD - pv.pos, x0 = x; int hasTr = !D.gotMeta || trailer_available(D.meta, D.it.id);
     int mk = taste_mark(D.it.id); /* (Taste: this profile's mark, cycled by the pill after Watched) */
-    const char *ic[8] = { "play", "ph_down", lib_has(D.it.id) ? "ph_lib" : "ph_plus" /* (in the Library: its own sign, the bar's; the tick is Watched's alone) */, "trailer", lib_is_marked_watched(&D.it) ? "check" : "eye", taste_mark_icon(mk), "collection", "similar" };
-    char rl[120]; snprintf(rl, sizeof rl, "%s%s%s", T("Resume"), resLeft[0] ? "  \xc2\xb7  " : "", resLeft); const char *lb[8] = { resume ? rl : T("Play"), T("Download"), T("My List"), T("Trailer"), T("Watched"), taste_mark_name(mk), T("Collection"), T("Similar") };
-    HitFn fn[8] = { resume ? resume_act : title_play, dl_act, list_act, trailer_act, seen_act, mark_act, coll_open, similar_act };
+    const char *ic[9] = { "play", "restart", "ph_down", lib_has(D.it.id) ? "ph_lib" : "ph_plus" /* (in the Library: its own sign, the bar's; the tick is Watched's alone) */, "trailer", lib_is_marked_watched(&D.it) ? "check" : "eye", taste_mark_icon(mk), "collection", "similar" };
+    char rl[120]; snprintf(rl, sizeof rl, "%s%s%s", T("Resume"), resLeft[0] ? "  \xc2\xb7  " : "", resLeft); const char *lb[9] = { resume ? rl : T("Play"), T("Play from beginning"), T("Download"), T("My List"), T("Trailer"), T("Watched"), taste_mark_name(mk), T("Collection"), T("Similar") };
+    HitFn fn[9] = { resume ? resume_act : title_play, restart_act, dl_act, list_act, trailer_act, seen_act, mark_act, coll_open, similar_act };
     ph_drag(0, y - 6, SB_W, h + 12, &pv, 0); scroll_tick(&pv);
-    static Tween onT[8]; static unsigned onG; if (onG != D.gen) { onG = D.gen; for (int q = 0; q < 8; q++) tween_set(&onT[q], (q == 2 && lib_has(D.it.id)) || (q == 4 && lib_is_marked_watched(&D.it)) || (q == 5 && mk != TASTE_NONE)); } /* (opened: as they are, no animation) */
-    for (int i = 0; i < 8; i++) { if (i == 3 && !hasTr) continue; if (i == 5 && (!SB_TASTE_MARKS || strncmp(D.it.id, "tt", 2))) continue; if (i == 6 && !CL.key[0]) continue; /* (the collection: once it is known) */ int main = i == 0, on = (i == 2 && lib_has(D.it.id)) || (i == 4 && lib_is_marked_watched(&D.it)) || (i == 5 && mk != TASTE_NONE);
+    static Tween onT[9]; static unsigned onG; if (onG != D.gen) { onG = D.gen; for (int q = 0; q < 9; q++) tween_set(&onT[q], (q == 3 && lib_has(D.it.id)) || (q == 5 && lib_is_marked_watched(&D.it)) || (q == 6 && mk != TASTE_NONE)); } /* (opened: as they are, no animation) */
+    for (int i = 0; i < 9; i++) { if (i == 1 && !resume) continue; if (i == 4 && !hasTr) continue; if (i == 6 && (!SB_TASTE_MARKS || strncmp(D.it.id, "tt", 2))) continue; if (i == 7 && !CL.key[0]) continue; /* (the collection: once it is known) */ int main = i == 0, on = (i == 3 && lib_has(D.it.id)) || (i == 5 && lib_is_marked_watched(&D.it)) || (i == 6 && mk != TASTE_NONE);
       tween_to(&onT[i], on, 0.38f, EASE_OUT); tween_tick(&onT[i], phDt); float ok = onT[i].v; /* toggled: the colour fills in, the icon turns into the other one with a little pop */
       int bare = !main && SB_W <= SB_H && SB_W < 1000; /* a phone upright: the obvious ones by their icon alone (with room, sideways or on a tablet, their names too) */
       float w = bare ? h : text_width(lb[i], F_SMALL + 1, 800, 0) + 40 + 14 + 48; if (main) { static Tween mw; static unsigned mg; if (mg != D.gen || mw.v <= 0) { mg = D.gen; tween_set(&mw, w); } tween_to(&mw, w, 0.3f, EASE_WEB); tween_tick(&mw, phDt); w = mw.v; } /* (its words changing: it glides to its new width) */
-      float hk = main ? mainHold : i == 1 ? dlHold : 0; float pk = press_k(x, y, w, h), ks = hk > 0 ? 1 - 0.05f * pk + 0.12f * hk * hk * (3 - 2 * hk) + 0.05f * pk : 1 - 0.05f * pk; gfx_scale_push(ks, ks, x + w / 2, y + h / 2); /* Play held: it swells as the hold fills (the streams come at the end) */
+      float hk = main ? mainHold : i == 2 ? dlHold : 0; float pk = press_k(x, y, w, h), ks = hk > 0 ? 1 - 0.05f * pk + 0.12f * hk * hk * (3 - 2 * hk) + 0.05f * pk : 1 - 0.05f * pk; gfx_scale_push(ks, ks, x + w / 2, y + h / 2); /* Play held: it swells as the hold fills (the streams come at the end) */
       if (hk > 0) gfx_shadow(x, y, w, h, h / 2, 34 * hk, col_alpha(ACC | 0xff000000u, 0.7f * hk)); /* (its glow in the theme) */
       if (main) gfx_rrect(x, y, w, h, h / 2, WHITE_A(245)); else { gfx_rrect(x, y, w, h, h / 2, WHITE_A(pk > 0 ? (int)(18 + 22 * pk) : 14)); if (ok > 0.01f) gfx_rrect(x, y, w, h, h / 2, col_alpha(ACC, 0.36f * ok)); gfx_ring(x, y, w, h, h / 2, 1, WHITE_A((int)(26 * (1 - ok)))); }
       uint32_t c = main ? RGB(14, 12, 20) : col_mix(WHITE_A(235), ACC3 | 0xff000000u, ok); float icx = bare ? x + w / 2 - 20 : x + 24, icy = y + h / 2 - 20;
-      if (i == 2 || i == 4) { const char *offI = i == 2 ? "ph_plus" : "eye", *onI = i == 2 ? "ph_lib" : "check"; /* (in the Library: the bar's sign; the tick is Watched's alone) */ float pop = 1 + 0.22f * sinf(ok * (float)M_PI) * (onT[i].to != onT[i].v || (ok > 0.02f && ok < 0.98f)); gfx_scale_push(pop, pop, icx + 20, icy + 20);
+      if (i == 3 || i == 5) { const char *offI = i == 3 ? "ph_plus" : "eye", *onI = i == 3 ? "ph_lib" : "check"; /* (in the Library: the bar's sign; the tick is Watched's alone) */ float pop = 1 + 0.22f * sinf(ok * (float)M_PI) * (onT[i].to != onT[i].v || (ok > 0.02f && ok < 0.98f)); gfx_scale_push(pop, pop, icx + 20, icy + 20);
         if (ok < 0.99f) icon_draw_rot(offI, icx, icy, 40, col_alpha(c, 1 - ok), 90 * ok); if (ok > 0.01f) icon_draw_rot(onI, icx, icy, 40, col_alpha(c, ok), -90 * (1 - ok)); gfx_scale_pop(); }
       else if (bare) icon_draw(ic[i], icx, icy, 40, c);
-      if (!bare) { if (i != 2 && i != 4) icon_draw(ic[i], icx, icy, 40, c); text_draw(lb[i], x + 24 + 40 + 12, y + h / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, c, 0, 0, ALIGN_LEFT); }
+      if (!bare) { if (i != 3 && i != 5) icon_draw(ic[i], icx, icy, 40, c); text_draw(lb[i], x + 24 + 40 + 12, y + h / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, c, 0, 0, ALIGN_LEFT); }
       if (main && resume) { float bw = (w - 48) * 0.5f, bx = x + w / 2 - bw / 2; gfx_rrect(bx, y + h - 12, bw, 4, 2, BLACK_A(40)); gfx_rrect(bx, y + h - 12, bw * ci.pct, 4, 2, ACC); } /* how far, inside the pill */
       if (main && !D.gotMeta && D.openStreams) spinner(x + w - 26, y + h / 2, 12);
       if (main && best_on()) { static double hs; float pr; if (held_long(x, y, w, h, &hs, &pr)) open_streams_for_play(); mainHold = hold_ended() ? 0 : pr; /* best fit on: held, the streams */
         if (pr > 0) { float e = pr * pr * (3 - 2 * pr), o = 4 + 3 * e; gfx_ring(x - o, y - o, w + 2 * o, h + 2 * o, h / 2 + o, 2.5f + 1.5f * e, col_alpha(ACC | 0xff000000u, 0.35f + 0.65f * e)); } } /* (held: the theme's outline comes round it as it swells) */
-      if (i == 1) { static double hs; float pr; if (held_long(x, y, w, h, &hs, &pr)) dl_streams(); dlHold = hold_ended() ? 0 : pr; /* held: the streams, to choose the one to download (it swells as Play does) */
+      if (i == 2) { static double hs; float pr; if (held_long(x, y, w, h, &hs, &pr)) dl_streams(); dlHold = hold_ended() ? 0 : pr; /* held: the streams, to choose the one to download (it swells as Play does) */
         if (pr > 0) { float e = pr * pr * (3 - 2 * pr), o = 4 + 3 * e; gfx_ring(x - o, y - o, w + 2 * o, h + 2 * o, h / 2 + o, 2.5f + 1.5f * e, col_alpha(ACC | 0xff000000u, 0.35f + 0.65f * e)); } }
       gfx_scale_pop(); hit_act(x, y, w, h, fn[i], 0, 0); x += w + gap; }
     pv.max = (x - x0) - gap - (SB_W - 2 * PAD); if (pv.max < 0) pv.max = 0; y += h + 28;

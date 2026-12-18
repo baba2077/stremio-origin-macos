@@ -201,6 +201,15 @@ static void a_size(int a, int b) { (void)a; (void)b; player_next_aspect(); keep(
 static void a_next(int a, int b) { (void)a; (void)b; player_next(); }
 #ifdef SB_MACOS
 static void a_full(int a, int b) { (void)a; (void)b; extern void macos_toggle_fullscreen(void); macos_toggle_fullscreen(); keep(); }
+static void a_restart(int a, int b) { (void)a; (void)b;
+  if (!can_seek()) return;
+  hold_for_seek();
+  extern void player_from_start(void);
+  player_from_start();
+  seekAt = app_now(); heldT = 0; heldUntil = app_now() + 5;
+  keep();
+  toast(T("Playing from the beginning"), 1600, NULL);
+}
 #endif
 static void a_panel(int kind, int b) { (void)b; if (panel == kind) { a_back(0, 0); return; } if (!panel) { orgR = pillR[kind == 3 ? 4 : kind]; srcF = -1; } infoRow = -1; tween_set(&infoA, 0); panel = kind; shownKind = kind; memset(&panV, 0, sizeof panV); memset(&panV2, 0, sizeof panV2); memset(&tabV, 0, sizeof tabV); subStyle = 0;
   if (kind >= 1 && kind <= 4) player_tray_open(kind); else player_tray_close();
@@ -785,8 +794,11 @@ void phone_player_draw(void) {
     if (G.mode == 4 && !lv && !stripped) { char bt[24]; fmt(t, bt, sizeof bt); float w = text_width(bt, 34, 800, 0) + 44, bx = clampf(x0 + bw * pd - w / 2, 20, SB_W - 20 - w); pglass(bx, by - 112, w, 64, 32, BLACK_A(100), BLACK_A(190), 0, 0); gfx_ring(bx, by - 112, w, 64, 32, 1.5f, WHITE_A(60)); text_draw(bt, bx + w / 2, by - 80 - text_line_height(34) / 2.0f, 34, 800, WHITE_A(250), 0, 0, ALIGN_CENTER); }
     /* the pills */
     gfx_opacity_push(1 - seekK.v);
-    { const char *L[8]; const char *I[8]; int K[8], n = 0; int tr2 = player_is_trailer(); /* the next episode first; each says what it holds: the speed as a number, the subtitles' language */
+    { const char *L[10]; const char *I[10]; int K[10], n = 0; int tr2 = player_is_trailer(); /* the next episode first; each says what it holds: the speed as a number, the subtitles' language */
       { extern int player_live_channel(void); if (player_live_channel() && live_catalogs() > 0) { L[n] = T("Channels"); I[n] = "wn_live"; K[n++] = 9; } } /* a channel: the others, to switch */
+#ifdef SB_MACOS
+      if (!tr2 && !lv) { L[n] = NULL; I[n] = "restart"; K[n++] = 11; }
+#endif
       if (player_has_next()) { L[n] = NULL; I[n] = "p_next"; K[n++] = 7; }
       if (player_has_eps()) { L[n] = NULL; I[n] = "p_eps"; K[n++] = 1; }
       L[n] = NULL; I[n] = "p_cc/p_spk"; K[n++] = 4; /* subtitles and sound: both inside */
@@ -798,7 +810,7 @@ void phone_player_draw(void) {
       { extern int macos_is_native_fullscreen(void);
         L[n] = NULL; I[n] = macos_is_native_fullscreen() ? "p_unfull" : "p_full"; K[n++] = 10; }
 #endif
-      float tot = 0, ws[8]; for (int i = 0; i < n; i++) { ws[i] = L[i] ? text_width(L[i], 27, 700, 0) + (I[i] ? icons_w(I[i]) + 12 : 0) + 56 : icons_w(I[i]) + 58; if (K[i] == 8 && L[i]) { float w0 = icons_w(I[i]) + 58; ws[i] = w0 + (ws[i] - w0) * aspK.v; } tot += ws[i] + 14; } tot -= 14; /* (the size pill unfolding: the others make room as it does) */
+      float tot = 0, ws[10]; for (int i = 0; i < n; i++) { ws[i] = L[i] ? text_width(L[i], 27, 700, 0) + (I[i] ? icons_w(I[i]) + 12 : 0) + 56 : icons_w(I[i]) + 58; if (K[i] == 8 && L[i]) { float w0 = icons_w(I[i]) + 58; ws[i] = w0 + (ws[i] - w0) * aspK.v; } tot += ws[i] + 14; } tot -= 14; /* (the size pill unfolding: the others make room as it does) */
       float x = SB_W - 40 - PM() - tot, y = SB_H - 112 - PM(); if (x < 30) x = 30; /* pushed right: the stream's specs on the left */
       { extern int player_specs(const char **t, const char **icon, int *bold, int max); const char *st[8], *si[8]; int sb[8], ns = player_specs(st, si, sb, 8); float sx = 44 + PM(), cy = y + 39, lim = x - 28, fs = 23;
         for (int i = 0; i < ns && sx < lim - 60; i++) { int b = sb[i]; float iw = si[i] ? 34 : 0, tw = text_width(st[i], fs, b ? 800 : 600, b ? 0.5f : 0), w = b ? tw + 22 : tw + iw, gap = i ? (si[i] && !si[i - 1] ? 26 : 20) : 0;
@@ -810,7 +822,7 @@ void phone_player_draw(void) {
           sx += w; } }
       for (int i = 0; i < n; i++) { int lit = (K[i] == panel) || (K[i] == 4 && panel == 3);
 #ifdef SB_MACOS
-        PFn fn = K[i] == 7 ? a_next : K[i] == 8 ? a_size : K[i] == 10 ? a_full : a_panel;
+        PFn fn = K[i] == 7 ? a_next : K[i] == 8 ? a_size : K[i] == 10 ? a_full : K[i] == 11 ? a_restart : a_panel;
 #else
         PFn fn = K[i] == 7 ? a_next : K[i] == 8 ? a_size : a_panel;
 #endif

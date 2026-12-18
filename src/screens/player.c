@@ -2555,7 +2555,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!s) { fail(T("No stream suits this TV. Pick one from the list")); return; }
 #endif
   fprintf(stderr, "[best] %s\n", r ? r->sum : ""); if (r) set_status(r->sum);
-  Stream c = *s; double at = bestPos; bestPos = -1; snprintf(autoUrl, sizeof autoUrl, "%s", c.url); /* (its own pick: a format refusal moves on by itself) */ play_stream(&c, P.vid, at > 0 ? at : at == 0 ? -1 : 0); /* (a phone's: its moment, or from the start) */
+  Stream c = *s; double at = bestPos; bestPos = -1; if (app_take_from_start(P.id, P.vid)) at = 0; snprintf(autoUrl, sizeof autoUrl, "%s", c.url); /* (its own pick: a format refusal moves on by itself) */ play_stream(&c, P.vid, at > 0 ? at : at == 0 ? -1 : 0); /* (a phone's: its moment, or from the start) */
 }
 /* the logo the page showed (its own address, which can differ from the details' one: a translated logo, a board's):
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
@@ -4267,6 +4267,7 @@ double player_size(void) { return P.size; }
 void player_switch_to(const Stream *st) { if (!P.open || P.closing) return; double t = player_time(); Stream s2 = *st; play_stream(&s2, P.vid, t > 1 ? t : 0); }
 double player_dur(void) { return dur(); }
 void player_seek_to(double t) { double d = dur(); if (d > 0) { P.seekT = t < 0 ? 0 : t > d - 1 ? d - 1 : t; commit_seek(); show_osd(1); } }
+void player_from_start(void) { from_start(); }
 void player_next_aspect(void) { next_aspect(); }
 void player_set_aspect(const char *m) { if (strcmp(m, "fit") && strcmp(m, "fill") && strcmp(m, "zoom")) return; char key[96]; aspect_key(key, sizeof key); snprintf(P.aspect, sizeof P.aspect, "%s", m); store_set(key, P.aspect); apply_aspect(); }
 const char *player_aspect(void) { return P.aspect; }
