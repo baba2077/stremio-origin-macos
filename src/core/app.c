@@ -99,6 +99,11 @@ void app_play_from_start(const Item *it) {
   DetailParams p; memset(&p, 0, sizeof p); p.it = *it; if (strcmp(vid, it->id)) snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid); p.openStreams = 1; app_go(SCR_DETAIL, &p, 0);
 }
 static Scr backStack[8]; static float backX[8], backY[8]; static int nback;  /* with where each screen was left from */
+#ifdef SB_PHONE
+static int backSearch[8]; static int backSearchNext;
+void app_back_mark_search(void) { backSearchNext = 1; }
+void app_back_clear(void) { nback = 0; backSearchNext = 0; }
+#endif
 static Timer1 xin;                 /* the entrance fade of the screen just entered */
 /* where the screen coming in comes from: a tab slides in from the side you moved to, a title page grows out of the
    poster you pressed (Similar, a person's films: out of the button or the face), Search and Settings out of their
@@ -931,10 +936,18 @@ void app_go(Scr s, const void *params, int noStack) {
   phonePrevScr = SCR;
   { extern void phone_tap_point(float *x, float *y); if (!noStack && SCR != s && navf.kind == NAV_NONE) { navf.kind = NAV_ZOOM; phone_tap_point(&navf.x, &navf.y); } }
 #endif
+#ifdef SB_PHONE
+  if (!noStack && (SCR != s || backSearchNext)) { float ox, oy; int has = 1; if (navf.kind == NAV_ZOOM) { ox = navf.x; oy = navf.y; } else has = scr_origin(&ox, &oy); /* nothing focused: a plain fade in, Back toward the middle */
+    if (nback == 8) { memmove(backStack, backStack + 1, 7 * sizeof *backStack); memmove(backX, backX + 1, 7 * sizeof *backX); memmove(backY, backY + 1, 7 * sizeof *backY); memmove(backSearch, backSearch + 1, 7 * sizeof *backSearch); nback = 7; }
+    backX[nback] = ox; backY[nback] = oy; backSearch[nback] = backSearchNext; backSearchNext = 0; backStack[nback++] = SCR;
+    if (navf.kind == NAV_NONE && has && (s == SCR_DETAIL || s == SCR_SIM)) { navf.kind = NAV_ZOOM; navf.x = ox; navf.y = oy; } }
+  backSearchNext = 0;
+#else
   if (!noStack && SCR != s) { float ox, oy; int has = 1; if (navf.kind == NAV_ZOOM) { ox = navf.x; oy = navf.y; } else has = scr_origin(&ox, &oy); /* nothing focused: a plain fade in, Back toward the middle */
     if (nback == 8) { memmove(backStack, backStack + 1, 7 * sizeof *backStack); memmove(backX, backX + 1, 7 * sizeof *backX); memmove(backY, backY + 1, 7 * sizeof *backY); nback = 7; }
     backX[nback] = ox; backY[nback] = oy; backStack[nback++] = SCR;
     if (navf.kind == NAV_NONE && has && (s == SCR_DETAIL || s == SCR_SIM)) { navf.kind = NAV_ZOOM; navf.x = ox; navf.y = oy; } }
+#endif
   topNav.active = 0;
   Scr old = SCR;
   if ((s == SCR_SET || s == SCR_SEARCH) && old != SCR_SET && old != SCR_SEARCH && old != SCR_LOGIN) { colorFrom = old; colorFromSet = 1; } /* where Settings / Search were opened from */
@@ -996,7 +1009,15 @@ void app_back(void) {
   if (screens[SCR] && screens[SCR]->key && screens[SCR]->key(K_BACK)) return; /* the screen stepped back inside itself */
   int ci = -1; for (int j = 0; j < 5; j++) if (chipScr(j) == SCR) ci = j;
   if (topNav.active) { if (SCR != SCR_HOME) { nav_slide(NAV_HOME >= ci ? 1 : -1); topNav.idx = NAV_HOME; app_go(SCR_HOME, NULL, 1); topNav.active = 0; topnav_paint(); } else exit_ask(); return; }
-  if (nback) { Scr prev = backStack[--nback]; navf.kind = NAV_BACKZ; navf.x = backX[nback]; navf.y = backY[nback]; app_go(prev, NULL, 1); return; }
+  if (nback) { Scr prev = backStack[--nback];
+#ifdef SB_PHONE
+    int reopenSearch = backSearch[nback]; backSearch[nback] = 0;
+#endif
+    navf.kind = NAV_BACKZ; navf.x = backX[nback]; navf.y = backY[nback]; app_go(prev, NULL, 1);
+#ifdef SB_PHONE
+    if (reopenSearch) { extern void ph_search_restore(void); ph_search_restore(); }
+#endif
+    return; }
   if (ci >= 0) { topnav_focus(); return; } /* inside a tab (Home, Discover, Library, Search, Settings): Back goes up to the tab bar first; from there, Home, then the exit question */
   if (SCR != SCR_HOME) { navf.kind = NAV_BACKZ; navf.x = SB_W / 2; navf.y = SB_H / 2; topNav.idx = NAV_HOME; app_go(SCR_HOME, NULL, 1); return; }
   exit_ask();

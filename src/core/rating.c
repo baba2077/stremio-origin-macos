@@ -40,7 +40,7 @@ static void wiki(Ask *a) {
   if (strcmp(a->type, "movie")) { done(a, NULL); return; }
   const char *prop = "P1657"; for (size_t i = 0; i < sizeof RATE_WD / sizeof RATE_WD[0]; i++) if (!strcmp(RATE_WD[i][0], a->lang)) prop = RATE_WD[i][1];
   char sp[512], enc[1600], url[1800]; static const char *H = "0123456789ABCDEF";
-  snprintf(sp, sizeof sp, "SELECT ?l WHERE { ?f wdt:P345 \"%s\" . ?f wdt:%s ?v . ?v rdfs:label ?l . FILTER(LANG(?l) = \"en\") } LIMIT 1", a->id, prop);
+  snprintf(sp, sizeof sp, "SELECT ?l WHERE { ?f wdt:P345 \"%s\" . ?f wdt:%s ?v . ?v rdfs:label ?l . FILTER(LANG(?l) = \"en\" || LANG(?l) = \"mul\") } LIMIT 1", a->id, prop);
   size_t o = 0; for (const unsigned char *s = (const unsigned char *)sp; *s && o + 4 < sizeof enc; s++) { if (isalnum(*s) || *s == '-' || *s == '_' || *s == '.' || *s == '~') enc[o++] = (char)*s; else { enc[o++] = '%'; enc[o++] = H[*s >> 4]; enc[o++] = H[*s & 15]; } }
   enc[o] = 0; snprintf(url, sizeof url, "https://query.wikidata.org/sparql?format=json&query=%s", enc);
   net_get(url, on_wiki, a);

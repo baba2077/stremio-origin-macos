@@ -271,13 +271,14 @@ static void keyboard_tick(void) {
 }
 
 /* ---- sheets ---- */
-static const PhSheet *closing, *queued; static Tween sheetA; /* queued: the next sheet, opened once the one going has gone */ static Scroll pull;
+static const PhSheet *closing, *queued; static Screen *sheetUnder; static Tween sheetA; /* queued: the next sheet, opened once the one going has gone */ static Scroll pull;
 static int host_key(int k) { if (sheet && sheet->key && sheet->key(k)) return 1; if (k == K_BACK) { ph_sheet_close(); return 1; } return 1; }
 static void host_tick(float dt) { tween_tick(&sheetA, dt);
   if (sheet && !pull.drag && (pull.pos < -170 || (pull.pos < -30 && pull.vel < -900))) ph_sheet_close(); /* let go far enough down, or flicked down: it goes */
   if (sheet) scroll_tick(&pull);
-  if (!sheet && sheetA.v <= 0.001f) { sheetShown = 0; if (closing && closing->gone) closing->gone(); closing = NULL; if (app_overlay && app_overlay->key == host_key) app_overlay = NULL;
-    if (queued) { const PhSheet *q = queued; queued = NULL; ph_sheet_open(q); } } }
+  if (!sheet && sheetA.v <= 0.001f) { sheetShown = 0; if (closing && closing->gone) closing->gone(); closing = NULL;
+    if (queued) { Screen *keepUnder = sheetUnder; const PhSheet *q = queued; queued = NULL; if (app_overlay && app_overlay->key == host_key) app_overlay = NULL; sheetUnder = keepUnder; ph_sheet_open(q); }
+    else { extern Screen searchLayer; extern int ph_search_on(void); if (app_overlay && app_overlay->key == host_key) app_overlay = (sheetUnder == &searchLayer && ph_search_on()) ? &searchLayer : NULL; sheetUnder = NULL; } } }
 /* sideways or on a tablet: a sheet keeps a phone's width, in the middle (its dim, its touch shield and the glass it reads
    still the whole screen) */
 static int colLift; /* the column lifted for a moment (a dim, a grab of the whole screen): nests inside whatever was pushed since */
@@ -298,8 +299,10 @@ static void host_draw(void) { const PhSheet *s = sheet ? sheet : closing; sheetS
   colX = px; colR = SB_W - px - cw; colPane = 0; col_begin(); sheetDrawing = 1; s->draw(sheetA.v); sheetDrawing = 0; col_end(); if (pop) gfx_opacity_pop(); }
 static int host_origin(float *x, float *y) { *x = SB_W / 2; *y = SB_H; return 1; }
 static Screen sheetHost = { NULL, NULL, host_key, host_tick, host_draw, NULL, NULL, NULL, host_origin, NULL };
-void ph_sheet_open(const PhSheet *s) { if (F.down) ph_press_cancel(); if (app_overlay && app_overlay != &sheetHost) return;
-  if (!sheet && closing && closing != s && sheetA.v > 0.001f) { queued = s; return; } /* another sheet still going: this one rises after it */ queued = NULL; closing = NULL; sheet = s; app_overlay = &sheetHost; anc = ancNext; if (frameNo - ancNext.at > 1) anc.on = 0; ancNext.on = 0; memset(&pull, 0, sizeof pull); pull.free = 1; tween_to(&sheetA, 1, 0.34f, EASE_WEB); phone_keyboard(0); }
+void ph_sheet_open(const PhSheet *s) { extern Screen searchLayer; if (F.down) ph_press_cancel(); if (app_overlay && app_overlay != &sheetHost && app_overlay != &searchLayer) return;
+  if (!sheet && closing && closing != s && sheetA.v > 0.001f) { queued = s; return; } /* another sheet still going: this one rises after it */
+  if (app_overlay == &searchLayer) { extern void ph_search_stop_edit(void); sheetUnder = &searchLayer; ph_search_stop_edit(); }
+  queued = NULL; closing = NULL; sheet = s; app_overlay = &sheetHost; anc = ancNext; if (frameNo - ancNext.at > 1) anc.on = 0; ancNext.on = 0; memset(&pull, 0, sizeof pull); pull.free = 1; tween_to(&sheetA, 1, 0.34f, EASE_WEB); phone_keyboard(0); }
 void ph_sheet_close(void) { if (!sheet) { queued = NULL; return; } closing = sheet; sheet = NULL; pull.drag = 0; pull.vel = 0; tween_to(&sheetA, 0, 0.24f, EASE_CSS_EASE); }
 int ph_sheet_on(void) { return sheet != NULL || queued != NULL; }
 static void dim_act(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
@@ -394,11 +397,12 @@ static const Scr TABS[3] = { SCR_HOME, SCR_LIB, SCR_DISC }; /* Home, Library, Do
 /* the pill's four places: Home, Library, Downloads, and Search (a layer over the page it is opened on) */
 extern int ph_search_on(void); extern void ph_search_open(void), ph_search_close(void);
 static int pill_at(void) { if (ph_search_on()) return 3; for (int i = 0; i < 3; i++) if (SCR == TABS[i]) return i; return -1; }
-static void tab_act(int i, int b) { (void)b;
+static void tab_act(int i, int b) { (void)b; extern void app_back_clear(void);
   if (i == 3) { ph_sheet_close(); ph_search_open(); return; } /* (again: its field and keyboard, as before) */
-  if (ph_search_on()) { ph_search_close(); if (SCR != TABS[i]) { ph_sheet_close(); app_go(TABS[i], NULL, 1); } return; } /* (from search: the place, as it was) */
+  sheetUnder = NULL;
+  if (ph_search_on()) { ph_search_close(); if (SCR != TABS[i]) { ph_sheet_close(); app_back_clear(); app_go(TABS[i], NULL, 1); } return; } /* (from search: the place, as it was) */
   if (SCR == TABS[i]) { if (screens[SCR]->key) screens[SCR]->key(K_CH_UP); return; } /* the tab again: back to its top */
-  ph_sheet_close(); app_go(TABS[i], NULL, 1); }
+  ph_sheet_close(); app_back_clear(); app_go(TABS[i], NULL, 1); }
 static void tab_set(int i, int b) { (void)b; if (i == pill_at()) return; tab_act(i, 0); }
 static int is_root(void) { return SCR == SCR_HOME || SCR == SCR_DISC || SCR == SCR_LIB; }
 static void lglass_p(float x, float y, float w, float h, float r, uint32_t tint, float press);

@@ -234,12 +234,19 @@ static float reviews_draw(float y) {
   if (R->score > 0) { float cw = scw, k = pop_k(pi++, y), h = sh; pop_begin(k, PAD + cw / 2, y + h / 2);
     gfx_rrect(PAD, y, cw, h, 28, SURF); gfx_rrect_v(PAD, y, cw, h, 28, WHITE_A(12), WHITE_A(0)); gfx_ring(PAD, y, cw, h, 28, 1, WHITE_A(14));
     char sc[16]; snprintf(sc, sizeof sc, "%.1f", R->score); text_draw(sc, PAD + 30, y + 26, 76, 800, TXT, -1.5f, 0, ALIGN_START);
-    float sw = text_width(sc, 76, 800, -1.5f); text_draw("/ 10", PAD + 30 + sw + 10, y + 64, F_BODY, 600, TXT3, 0, 0, ALIGN_START);
+    float sw = text_width(sc, 76, 800, -1.5f); text_draw("/ 10", PAD + 30 + sw + 10, y + 75, F_BODY, 600, TXT3, 0, 0, ALIGN_START);
     char vs[64] = ""; if (R->votes > 0) { char n[16]; snprintf(n, sizeof n, R->votes >= 1000 ? "%.1fk" : "%.0f", R->votes >= 1000 ? R->votes / 1000.0 : (double)R->votes); snprintf(vs, sizeof vs, "%s", T2("{n} votes on {src}", "n", n, "src", R->scoreSrc)); }
-    else vs[0] = 0; { float lw = src_logo(R->scoreSrc, PAD + 30, y + 150, 34); if (vs[0]) text_draw(vs, PAD + 30, y + 178, F_TINY, 600, TXT3, 0, cw / 2 - 30, ALIGN_START); (void)lw; } /* its source, by its mark */
-    if (R->hasDist) { int mx = 1; for (int i = 0; i < 10; i++) if (R->dist[i] > mx) mx = R->dist[i]; float bx = PAD + cw * 0.48f, bw = (cw * 0.52f - 30) / 10, bh = 150, by = y + 30;
-      for (int i = 0; i < 10; i++) { float fh = bh * R->dist[i] / mx * k; gfx_rrect(bx + i * bw + 3, by + bh - fh, bw - 6, fh > 4 ? fh : 4, 4, i >= 7 ? ACC2 : WHITE_A(70)); char n[4]; snprintf(n, sizeof n, "%d", i + 1); text_draw(n, bx + i * bw + bw / 2, by + bh + 8, F_TINY - 2, 600, TXT3, 0, 0, ALIGN_CENTER); } }
-    else { const char *r = js_str(D.meta, "imdbRating", ""); (void)r; float bw = cw - 60; gfx_rrect(PAD + 30, y + 176, bw, 8, 4, WHITE_A(30)); gfx_rrect_h(PAD + 30, y + 176, bw * R->score / 10 * k, 8, 4, RGB(0xf5, 0xc5, 0x18), ACC2); }
+    else vs[0] = 0;
+    if (R->hasDist) {
+      src_logo(R->scoreSrc, PAD + 30, y + 146, 34);
+      if (vs[0]) text_draw(vs, PAD + 30, y + 176, F_TINY, 600, TXT3, 0, cw * 0.48f - 44, ALIGN_START);
+      int mx = 1; for (int i = 0; i < 10; i++) if (R->dist[i] > mx) mx = R->dist[i]; float bx = PAD + cw * 0.48f, bw = (cw * 0.52f - 30) / 10, bh = 150, by = y + 30;
+      for (int i = 0; i < 10; i++) { float fh = bh * R->dist[i] / mx * k; gfx_rrect(bx + i * bw + 3, by + bh - fh, bw - 6, fh > 4 ? fh : 4, 4, i >= 7 ? ACC2 : WHITE_A(70)); char n[4]; snprintf(n, sizeof n, "%d", i + 1); text_draw(n, bx + i * bw + bw / 2, by + bh + 8, F_TINY - 2, 600, TXT3, 0, 0, ALIGN_CENTER); }
+    } else {
+      float lw = src_logo(R->scoreSrc, PAD + 30, y + 140, 34);
+      if (vs[0]) text_draw(vs, PAD + 30 + lw + 14, y + 140 - text_line_height(F_TINY) / 2.0f, F_TINY, 600, TXT3, 0, cw - 60 - lw - 14, ALIGN_START);
+      float bw = cw - 60; gfx_rrect(PAD + 30, y + 184, bw, 8, 4, WHITE_A(30)); gfx_rrect_h(PAD + 30, y + 184, bw * R->score / 10 * k, 8, 4, RGB(0xf5, 0xc5, 0x18), ACC2);
+    }
     pop_end(); y += h + 18; if (side) y = yS; }
   /* one tile per source */
   if (R->ntiles) { int cols = tcols; float gap = 12, tw = (tcw - gap * (cols - 1)) / cols, th = 120;

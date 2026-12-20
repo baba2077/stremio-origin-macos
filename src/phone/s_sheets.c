@@ -216,7 +216,7 @@ static void marks_row(float ry, float rowH, float ry0, float lh) { static const 
     if (ry + rowH > ry0 && ry < ry0 + lh) hit_act(x, ry < ry0 ? ry0 : ry, cw, ry < ry0 ? rowH - (ry0 - ry) : rowH, mk_tap, MK[k], 0); } }
 static void m_act(int i, int b) { (void)b; if (i < 0 || i >= M.n) return; if (ph_last_press() < M.openAt) return; /* the finger that held the card, lifting */ Item it = M.it; int what = M.a[i].what; ph_sheet_close();
   switch (what) {
-    case A_CHPLAY: app_open_item(&it); break; /* a channel: tuned in (the row it is in, its line-up) */
+    case A_CHPLAY: { extern int ph_search_on(void); extern void ph_search_leave_to_page(void); if (ph_search_on()) ph_search_leave_to_page(); app_open_item(&it); break; } /* a channel: tuned in (the row it is in, its line-up) */
     case A_CHSTREAMS: ph_streams_pick(&it, it.id, NULL); break;
     case A_CHPIN: { int on = !live_pinned(it.id); live_pin(&it, on); toast(T(on ? "Added to favorites" : "Removed from favorites"), 1600, NULL); break; }
     case A_CHFORGET: live_forget(it.id); toast(T("Removed from Live now"), 1600, NULL); break;
@@ -226,13 +226,13 @@ static void m_act(int i, int b) { (void)b; if (i < 0 || i >= M.n) return; if (ph
     case A_PICK: { int was = 0; (void)was; menu_streams(&it); break; }
     case A_RESTART: app_play_from_start(&it); break;
     case A_STREAMS: if (SCR == SCR_DETAIL) detail_open_streams(it.videoId); else ph_streams_pick(&it, it.videoId, it.epName); break;
-    case A_DETAILS: { DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_DETAIL, &p, 0); break; }
+    case A_DETAILS: { extern int ph_search_on(void); extern void ph_search_leave_to_page(void); if (ph_search_on()) ph_search_leave_to_page(); DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_DETAIL, &p, 0); break; }
     case A_LIB: if (lib_has(it.id) && SCR == SCR_LIB) { void ph_leave(const Item *it, int scope, int act); ph_leave(&it, 1, 1); break; } /* on the Library: it goes first, then it is removed */ lib_toggle(&it); if (lib_has(it.id)) { char pb[600]; ph_fly(sb_poster_of(&it, pb, sizeof pb), 2); } toast(lib_has(it.id) ? T("Added to Library") : T("Removed from Library"), 1600, NULL); app_refresh_boards(); break;
     case A_DISMISS: { void ph_leave(const Item *it, int scope, int act); ph_leave(&it, 2, 3); break; } /* it shrinks and fades as the next ones close in, then it is dismissed */ /* the new episodes seen: out of Continue Watching until the next one (as the TV) */
     case A_SEEN: if (it.cw && !lib_is_marked_watched(&it)) { void ph_leave(const Item *it, int scope, int act); ph_leave(&it, 2, 2); break; } /* watched from Continue Watching: it leaves the row first */ { const cJSON *m = sb_meta_cached(it.type, it.id); lib_toggle_watched(&it, js_arr(m, "videos")); toast(lib_is_marked_watched(&it) ? T("Marked as watched") : T("Marked as unwatched"), 1600, NULL); card_mark_pop(it.id); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_refresh_watched(); break; }
     case A_TRAILER: detail_trailer(it.type, it.id, it.name); break;
-    case A_MORE: { DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_SIM, &p, 0); break; } /* More like this: Similar, by Taste's ranking */
-    case A_REVIEWS: { void ph_title_to_reviews(void); DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_DETAIL, &p, 0); ph_title_to_reviews(); break; } } } /* (its page, gliding down to its reviews) */
+    case A_MORE: { extern int ph_search_on(void); extern void ph_search_leave_to_page(void); if (ph_search_on()) ph_search_leave_to_page(); DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_SIM, &p, 0); break; } /* More like this: Similar, by Taste's ranking */
+    case A_REVIEWS: { extern int ph_search_on(void); extern void ph_search_leave_to_page(void); if (ph_search_on()) ph_search_leave_to_page(); void ph_title_to_reviews(void); DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_DETAIL, &p, 0); ph_title_to_reviews(); break; } } } /* (its page, gliding down to its reviews) */
 static void on_mmeta(cJSON *m, void *ud) { (void)m; (void)ud; } /* (cached: the menu reads it as it draws) */
 static char mAge[16]; static unsigned mAgeSess;
 static void on_mage(const Rating *r, void *ud) { if ((unsigned)(uintptr_t)ud != mAgeSess || !r->rating[0]) return; rating_label(r, mAge, sizeof mAge); }

@@ -582,11 +582,12 @@ static void q_ask(void) { for (int i = 0; i < Q.nd; i++) itemlist_clear(&Q.res[i
   Q.nd = sb_search_defs(Q.q, Q.defs, MAXQ); fprintf(stderr, "[search] asked: %d catalogs\n", Q.nd); for (int i = 0; i < Q.nd; i++) sb_catalog(&Q.defs[i], q_got, (void *)(uintptr_t)(((Q.gen & 0xffffff) << 8) | i)); if (!Q.sugAsked) { Q.sugAsked = 1; sb_suggest(Q.q, q_sug, (void *)(uintptr_t)Q.gen); } }
 /* the suggestions on their own, as soon as the typing pauses a moment: long before the posters */
 static unsigned sugGen; static void q_sug_only(ItemList *l, char names[6][128], int nn, void *ud) { if ((unsigned)(uintptr_t)ud != sugGen) { if (l) itemlist_free(l); return; } Q.nsug = nn > 6 ? 6 : nn; for (int i = 0; i < Q.nsug; i++) snprintf(Q.sug[i], 128, "%s", names[i]); itemlist_free(l); }
-static void q_changed(void) { Q.typedAt = app_now(); Q.asked = 0; Q.sugAsked = 0; } /* (typed in the system's own field) */
+static void q_changed(void) { Q.typedAt = app_now(); Q.asked = 0; Q.sugAsked = 0; Q.fr = -1; } /* (typed in the system's own field) */
 static TEd qE; static TEd *q_ed(void) { if (!qE.s) { qE.s = Q.q; qE.cap = sizeof Q.q; qE.kind = TED_SEARCH; qE.changed = q_changed; } return &qE; }
-static void q_text(const char *t) { ted_insert(q_ed(), t); Q.typedAt = app_now(); Q.asked = 0; Q.sugAsked = 0; }
-static void field_act(int a, int b) { (void)a; (void)b; Q.editing = 1; phone_keyboard(1); }
-static void clear_act(int a, int b) { (void)a; (void)b; Q.q[0] = 0; qLink[0] = 0; qLinkHint = 0; q_ask(); Q.editing = 1; phone_keyboard(1); }
+static void q_text(const char *t) { ted_insert(q_ed(), t); Q.typedAt = app_now(); Q.asked = 0; Q.sugAsked = 0; Q.fr = -1; }
+static void field_act(int a, int b) { (void)a; (void)b; Q.fr = -1; Q.editing = 1; phone_keyboard(1); }
+static void clear_act(int a, int b) { (void)a; (void)b; Q.q[0] = 0; qLink[0] = 0; qLinkHint = 0; Q.fr = -1; q_ask(); Q.editing = 1; phone_keyboard(1); }
+static void unedit_act(int a, int b) { (void)a; (void)b; Q.editing = 0; phone_keyboard(0); if (Q.q[0] && !Q.asked) { Q.asked = 1; q_ask(); } }
 static void q_recent_add(const char *q);
 static void sug_act(int i, int b) { (void)b; if (i < Q.nsug) { snprintf(Q.q, sizeof Q.q, "%s", Q.sug[i]); q_recent_add(Q.q); Q.asked = 1; q_ask(); Q.editing = 0; phone_keyboard(0); } }
 static void q_focus(int r, int i) { Q.fr = r; Q.fi = i; if (r >= 0 && r < Q.nd && i < Q.res[r].n) accent_tint_fetch(Q.res[r].items[i].id, Q.res[r].items[i].poster, Q.res[r].items[i].logo); }
@@ -620,6 +621,7 @@ static float link_card(float cx0, float ccy, float cw) {
     gfx_scale_pop(); hit_act(cx0, ccy, cw, ch, link_card_act, 0, 0); return ch + 30; }
 static void q_draw_tab(void) {
   float fw = fminf(SB_W - 2 * PAD, 1100), fx = SB_W / 2 - fw / 2, fh = 88, fieldY = INS_T + 6, top = fieldY + fh + 22, bot = SB_H - (KB_H > INS_B ? KB_H : INS_B);
+  if (Q.editing) hit_act(0, 0, SB_W, SB_H, unedit_act, 0, 0);
   ph_drag(0, top - 22, SB_W, bot - top + 22, &Q.v, 1); scroll_tick(&Q.v);
   float y = top + 8 - Q.v.pos; gfx_clip_push(0, fieldY + fh / 2, SB_W, SB_H);
   if (qLink[0] && !qLinkHint) y += link_card(fx, y + 10, fw); /* (a link: its card alone, as on the phone) */
@@ -640,6 +642,7 @@ static void q_draw_tab(void) {
     if (Q.asked && Q.got < Q.nd) { spinner(SB_W / 2, y + 50, 20); y += 100; }
     else if (Q.asked && Q.nd && !nres) { float cy = top + (bot - top) * 0.3f; ph_empty(cy, "ph_search", T("None found"), NULL); y = cy + 200; } }
   gfx_clip_pop();
+  if (Q.editing && Q.q[0] && Q.nsug) hit_act(0, 0, SB_W, SB_H, unedit_act, 0, 0); /* dropdown open: clicking anywhere outside dismisses it */
   Q.v.max = y + Q.v.pos - bot + 40; if (Q.v.max < 0) Q.v.max = 0;
   gfx_rrect_v(0, fieldY + fh / 2, SB_W, top - fieldY - fh / 2 + 6, 0, col_alpha(PAGE | 0xff000000u, 0.9f), col_alpha(PAGE | 0xff000000u, 0)); /* (what scrolls up fades under the field) */
   /* the field, the link button beside it (the phone's twin) */
@@ -653,7 +656,7 @@ static void q_draw_tab(void) {
   /* the suggestions: dropping from the field, nearest it first, never under the keyboard */
   if (Q.q[0] && Q.nsug && Q.editing) { float rh = 76, sy = fieldY + fh + 12; int ns = Q.nsug; while (ns > 1 && sy + ns * rh + 16 > bot - 16) ns--; float sh = ns * rh + 16;
     gfx_shadow(fx, sy, fw, sh, 26, 30, BLACK_A(130)); glass_rrect(fx, sy, fw, sh, 26, RGBA(30, 27, 40, 245), 0.16f, 0.02f, 0.6f); hit_shield(fx, sy, fw, sh);
-    for (int i = 0; i < ns; i++) { float ry = sy + 8 + i * rh; if (ph_pressed(fx + 8, ry, fw - 16, rh)) gfx_rrect(fx + 8, ry, fw - 16, rh, 18, WHITE_A(16));
+    for (int i = 0; i < ns; i++) { float ry = sy + 8 + i * rh; float pk = press_hv(fx + 8, ry, fw - 16, rh); if (pk > 0) gfx_rrect(fx + 8, ry, fw - 16, rh, 18, WHITE_A((int)(18 * pk)));
       icon_draw("ph_search", fx + 24, ry + 20, 36, WHITE_A(110)); text_draw(Q.sug[i], fx + 76, ry + rh / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 500, TXT, 0, fw - 100, ALIGN_START); hit_act(fx + 8, ry, fw - 16, rh, sug_act, i, 0); } }
 }
 static void q_draw(void) {
@@ -798,8 +801,8 @@ Screen phLogin = { g_enter, NULL, g_key, NULL, g_draw, NULL, NULL, g_text, NULL 
 /* ---- Search as a layer: it fades in over the page you are on, the keyboard comes up with it, Back fades it away ---- */
 static Tween sA; static int sOpen;
 static int so_key(int k) {
-  if (k == K_BACK) { sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_to(&sA, 0, 0.2f, EASE_CSS_EASE); return 1; }
-  if (k == K_OK && !Q.editing && Q.fr >= 0 && Q.fr < Q.nd && Q.fi < Q.res[Q.fr].n) { Item it = Q.res[Q.fr].items[Q.fi]; q_recent_add(Q.q); sOpen = 0; phone_keyboard(0); tween_set(&sA, 0); app_overlay = NULL; app_open_item(&it); return 1; }
+  if (k == K_BACK) { if (Q.editing && Q.q[0] && Q.nsug) { unedit_act(0, 0); return 1; } sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_to(&sA, 0, 0.2f, EASE_CSS_EASE); return 1; }
+  if (k == K_OK && !Q.editing && Q.fr >= 0 && Q.fr < Q.nd && Q.fi < Q.res[Q.fr].n) { Item it = Q.res[Q.fr].items[Q.fi]; void ph_search_leave_to_page(void); ph_search_leave_to_page(); app_open_item(&it); return 1; }
   return q_key(k); }
 static void search_layer_close(void) { extern Screen searchLayer; if (app_overlay != &searchLayer) return; sOpen = 0; tween_set(&sA, 0); app_overlay = NULL; }
 static void so_tick(float dt) { tween_tick(&sA, dt); q_tick(dt); if (!sOpen && sA.v <= 0.001f) { extern Screen searchLayer; if (app_overlay == &searchLayer) app_overlay = NULL; } }
@@ -811,12 +814,15 @@ static void so_draw(void) {
 }
 static const Item *so_focused(void) { return q_focused(); }
 /* a result tapped (or OK on it): search closes and the title opens, the keyboard up or not */
-static void so_open(const Item *it) { Item c = *it; q_recent_add(Q.q); sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_set(&sA, 0); app_overlay = NULL; app_open_item(&c); }
+void ph_search_leave_to_page(void) { extern Screen searchLayer; extern void app_back_mark_search(void); q_recent_add(Q.q); app_back_mark_search(); sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_set(&sA, 0); if (app_overlay == &searchLayer) app_overlay = NULL; }
+static void so_open(const Item *it) { Item c = *it; ph_search_leave_to_page(); app_open_item(&c); }
 Screen searchLayer = { NULL, NULL, so_key, so_tick, so_draw, so_focused, so_open, q_text, NULL, NULL };
 static void so_kb_gone(void) { Q.editing = 0; }
+void ph_search_stop_edit(void) { Q.editing = 0; phone_keyboard(0); }
 void ph_search_open(void) { extern void (*phKeyboardGone)(void); phKeyboardGone = so_kb_gone; if (app_overlay && app_overlay != &searchLayer) return; app_overlay = &searchLayer; sOpen = 1; tween_to(&sA, 1, 0.24f, EASE_WEB); Q.fr = -1; Q.editing = 1; phone_keyboard(1); }
+void ph_search_restore(void) { extern void (*phKeyboardGone)(void); phKeyboardGone = so_kb_gone; if (app_overlay && app_overlay != &searchLayer) return; app_overlay = &searchLayer; sOpen = 1; tween_to(&sA, 1, 0.2f, EASE_WEB); Q.fr = -1; Q.editing = 0; phone_keyboard(0); }
 int ph_search_on(void) { return sOpen; }
-int ph_search_shown(void) { return app_overlay == &searchLayer && sA.v > 0.001f; } /* (drawn this frame: open, or still fading) */
+int ph_search_shown(void) { return (sOpen || app_overlay == &searchLayer) && sA.v > 0.001f; } /* (drawn this frame: open, or still fading) */
 static void so_key_back(void);
 void ph_search_close(void) { if (sOpen) so_key_back(); } /* (a place in the bar tapped: search goes, the page shows) */
 static void so_key_back(void) { sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_to(&sA, 0, 0.2f, EASE_CSS_EASE); }
