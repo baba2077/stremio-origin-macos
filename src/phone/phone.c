@@ -272,13 +272,15 @@ static void keyboard_tick(void) {
 
 /* ---- sheets ---- */
 static const PhSheet *closing, *queued; static Screen *sheetUnder; static Tween sheetA; /* queued: the next sheet, opened once the one going has gone */ static Scroll pull;
+void ph_sheet_clear_under(void) { sheetUnder = NULL; }
+int ph_sheet_under_search(void) { extern Screen searchLayer; return sheetUnder == &searchLayer; }
 static int host_key(int k) { if (sheet && sheet->key && sheet->key(k)) return 1; if (k == K_BACK) { ph_sheet_close(); return 1; } return 1; }
 static void host_tick(float dt) { tween_tick(&sheetA, dt);
   if (sheet && !pull.drag && (pull.pos < -170 || (pull.pos < -30 && pull.vel < -900))) ph_sheet_close(); /* let go far enough down, or flicked down: it goes */
   if (sheet) scroll_tick(&pull);
   if (!sheet && sheetA.v <= 0.001f) { sheetShown = 0; if (closing && closing->gone) closing->gone(); closing = NULL;
     if (queued) { Screen *keepUnder = sheetUnder; const PhSheet *q = queued; queued = NULL; if (app_overlay && app_overlay->key == host_key) app_overlay = NULL; sheetUnder = keepUnder; ph_sheet_open(q); }
-    else { extern Screen searchLayer; extern int ph_search_on(void); if (app_overlay && app_overlay->key == host_key) app_overlay = (sheetUnder == &searchLayer && ph_search_on()) ? &searchLayer : NULL; sheetUnder = NULL; } } }
+    else { extern Screen searchLayer; extern int ph_search_on(void); extern int player_shown(void); if (app_overlay && app_overlay->key == host_key) app_overlay = (!player_shown() && sheetUnder == &searchLayer && ph_search_on()) ? &searchLayer : NULL; sheetUnder = NULL; } } }
 /* sideways or on a tablet: a sheet keeps a phone's width, in the middle (its dim, its touch shield and the glass it reads
    still the whole screen) */
 static int colLift; /* the column lifted for a moment (a dim, a grab of the whole screen): nests inside whatever was pushed since */

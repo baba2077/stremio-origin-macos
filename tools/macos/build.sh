@@ -70,7 +70,7 @@ fi
 
 GITREV=$(git -C "$ROOT" rev-parse --short=10 HEAD 2>/dev/null || echo unknown)$(git -C "$ROOT" diff --quiet HEAD -- src 2>/dev/null || echo "+$(git -C "$ROOT" diff HEAD -- src | shasum | cut -c1-6)")
 VER="$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$ROOT/macos/appinfo.json" | head -1)"
-VER="${VER:-1.2.5}"
+VER="${VER:-1.2.6}"
 
 DEFS="-DSB_MAC=1 -DSB_MACOS=1 -DSB_PHONE=1 -DSB_GITREV=\"$GITREV\" -DSB_APP_ID=\"app.stremioorigin.macos\" -DSB_VERSION=\"$VER\" -DSB_REPO=\"stremio-origin-macos\" -DSB_PKG_PREFIX=\"Stremio-Origin-\" -DSB_PKG_SUFFIX=\"-macos-$ARCH.dmg\""
 [ "${SB_RELEASE:-0}" = 1 ] && DEFS="$DEFS -DSB_RELEASE=1"

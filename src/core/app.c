@@ -934,6 +934,7 @@ void app_go(Scr s, const void *params, int noStack) {
   idle_touch();
 #ifdef SB_PHONE
   phonePrevScr = SCR;
+  if (!noStack && s != SCR_SEARCH && s != SCR_LOGIN) { extern int ph_search_on(void); extern void ph_search_leave_to_page(void); if (ph_search_on()) ph_search_leave_to_page(); }
   { extern void phone_tap_point(float *x, float *y); if (!noStack && SCR != s && navf.kind == NAV_NONE) { navf.kind = NAV_ZOOM; phone_tap_point(&navf.x, &navf.y); } }
 #endif
 #ifdef SB_PHONE
@@ -1320,7 +1321,11 @@ void app_tick(float dt) {
 #ifndef SB_PHONE
   castlink_tick(dt); search_link_tick(); /* (a link sent from the phone's page: the TV's Search) */ /* (a phone drives the film too: before the app rests under it) */
 #endif
-  player_tick(dt); if (player_shown() && player_cover() >= 0.999f) { /* the app rests while the film plays (not while the player fades over it or away from it); a sheet over it still moves (the TVs; one closing as the film came) */
+  player_tick(dt);
+#ifdef SB_PHONE
+  { extern void ph_search_player_sync(int); ph_search_player_sync(player_shown()); }
+#endif
+  if (player_shown() && player_cover() >= 0.999f) { /* the app rests while the film plays (not while the player fades over it or away from it); a sheet over it still moves (the TVs; one closing as the film came) */
     for (int k = 0; k < nseenOv; k++) if (seenOv[k] != app_overlay && seenOv[k]->tick) seenOv[k]->tick(dt);
     if (app_overlay) { int k = 0; for (; k < nseenOv; k++) if (seenOv[k] == app_overlay) break; if (k == nseenOv && nseenOv < 8) seenOv[nseenOv++] = app_overlay; if (app_overlay->tick) app_overlay->tick(dt); }
     return; }

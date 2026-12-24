@@ -565,7 +565,8 @@ static void play_link(void) {
   if (!strncasecmp(qLink, "magnet:", 7)) { if (!sb_magnet_url(qLink, st.url, sizeof st.url)) { toast(T("This magnet link names no torrent"), 2600, NULL); pplat_haptic_k(HK_THUD, 1); return; } st.p2p = 1; }
   else snprintf(st.url, sizeof st.url, "%s", qLink);
   snprintf(st.title, sizeof st.title, "%s", nm); snprintf(st.name, sizeof st.name, "%s", T("Link"));
-  fprintf(stderr, "[search] a link played (%s)\n", st.p2p ? "torrent" : "address"); Q.editing = 0; phone_keyboard(0); search_layer_close();
+  fprintf(stderr, "[search] a link played (%s)\n", st.p2p ? "torrent" : "address"); Q.editing = 0; phone_keyboard(0);
+  { extern void ph_search_player_sync(int); ph_search_player_sync(1); }
   player_next_art(nm, "", "", ""); player_play_at(&st, "movie", "link", "link", 0); }
 /* the field holds a link: the whole one (a long one pasted is cut in the field: the copied one it began from) */
 static void link_sync(void) { if (!is_link(Q.q)) { if (qLink[0] && !qLinkHint) qLink[0] = 0; return; } qLinkHint = 0; const char *q = Q.q; while (*q == ' ') q++;
@@ -799,14 +800,15 @@ static int g_key(int k) { char *f = G.field ? G.pass : G.email;
 Screen phLogin = { g_enter, NULL, g_key, NULL, g_draw, NULL, NULL, g_text, NULL };
 
 /* ---- Search as a layer: it fades in over the page you are on, the keyboard comes up with it, Back fades it away ---- */
-static Tween sA; static int sOpen;
+static Tween sA; static int sOpen, sSuspended;
 static int so_key(int k) {
-  if (k == K_BACK) { if (Q.editing && Q.q[0] && Q.nsug) { unedit_act(0, 0); return 1; } sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_to(&sA, 0, 0.2f, EASE_CSS_EASE); return 1; }
+  if (k == K_BACK) { if (Q.editing && Q.q[0] && Q.nsug) { unedit_act(0, 0); return 1; } sOpen = 0; sSuspended = 0; Q.editing = 0; phone_keyboard(0); tween_to(&sA, 0, 0.2f, EASE_CSS_EASE); return 1; }
   if (k == K_OK && !Q.editing && Q.fr >= 0 && Q.fr < Q.nd && Q.fi < Q.res[Q.fr].n) { Item it = Q.res[Q.fr].items[Q.fi]; void ph_search_leave_to_page(void); ph_search_leave_to_page(); app_open_item(&it); return 1; }
   return q_key(k); }
-static void search_layer_close(void) { extern Screen searchLayer; if (app_overlay != &searchLayer) return; sOpen = 0; tween_set(&sA, 0); app_overlay = NULL; }
+static void search_layer_close(void) { extern Screen searchLayer; extern void ph_sheet_clear_under(void); sSuspended = 0; ph_sheet_clear_under(); if (app_overlay != &searchLayer) return; sOpen = 0; tween_set(&sA, 0); app_overlay = NULL; }
 static void so_tick(float dt) { tween_tick(&sA, dt); q_tick(dt); if (!sOpen && sA.v <= 0.001f) { extern Screen searchLayer; if (app_overlay == &searchLayer) app_overlay = NULL; } }
 static void so_draw(void) {
+  extern int player_shown(void); if (player_shown()) return;
   float a = sA.v; if (a <= 0.001f) return; hit_shield(0, 0, SB_W, SB_H);
   gfx_rect(0, 0, SB_W, SB_H + (ph_tablet() ? 4 : 0), col_alpha(PAGE | 0xff000000u, (ph_tablet() ? 1.0f : 0.9f) * a)); /* (a tablet: a page of its own, the one under it hidden) */
   gfx_opacity_push(a); float dy = 30 * (1 - ease_apply(EASE_OUT, a)); gfx_offset_push(0, dy); q_draw(); gfx_offset_pop(); gfx_opacity_pop();
@@ -814,18 +816,29 @@ static void so_draw(void) {
 }
 static const Item *so_focused(void) { return q_focused(); }
 /* a result tapped (or OK on it): search closes and the title opens, the keyboard up or not */
-void ph_search_leave_to_page(void) { extern Screen searchLayer; extern void app_back_mark_search(void); q_recent_add(Q.q); app_back_mark_search(); sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_set(&sA, 0); if (app_overlay == &searchLayer) app_overlay = NULL; }
+void ph_search_leave_to_page(void) { extern Screen searchLayer; extern void app_back_mark_search(void); extern void ph_sheet_clear_under(void); q_recent_add(Q.q); app_back_mark_search(); sSuspended = 0; sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_set(&sA, 0); ph_sheet_clear_under(); if (app_overlay == &searchLayer) app_overlay = NULL; }
 static void so_open(const Item *it) { Item c = *it; ph_search_leave_to_page(); app_open_item(&c); }
 Screen searchLayer = { NULL, NULL, so_key, so_tick, so_draw, so_focused, so_open, q_text, NULL, NULL };
 static void so_kb_gone(void) { Q.editing = 0; }
 void ph_search_stop_edit(void) { Q.editing = 0; phone_keyboard(0); }
-void ph_search_open(void) { extern void (*phKeyboardGone)(void); phKeyboardGone = so_kb_gone; if (app_overlay && app_overlay != &searchLayer) return; app_overlay = &searchLayer; sOpen = 1; tween_to(&sA, 1, 0.24f, EASE_WEB); Q.fr = -1; Q.editing = 1; phone_keyboard(1); }
-void ph_search_restore(void) { extern void (*phKeyboardGone)(void); phKeyboardGone = so_kb_gone; if (app_overlay && app_overlay != &searchLayer) return; app_overlay = &searchLayer; sOpen = 1; tween_to(&sA, 1, 0.2f, EASE_WEB); Q.fr = -1; Q.editing = 0; phone_keyboard(0); }
+void ph_search_open(void) { extern void (*phKeyboardGone)(void); phKeyboardGone = so_kb_gone; if (app_overlay && app_overlay != &searchLayer) return; app_overlay = &searchLayer; sSuspended = 0; sOpen = 1; tween_to(&sA, 1, 0.24f, EASE_WEB); Q.fr = -1; Q.editing = 1; phone_keyboard(1); }
+void ph_search_restore(void) { extern void (*phKeyboardGone)(void); phKeyboardGone = so_kb_gone; if (app_overlay && app_overlay != &searchLayer) return; app_overlay = &searchLayer; sSuspended = 0; sOpen = 1; tween_to(&sA, 1, 0.2f, EASE_WEB); Q.fr = -1; Q.editing = 0; phone_keyboard(0); }
+void ph_search_player_sync(int playing) {
+  extern int ph_sheet_under_search(void); extern void ph_sheet_clear_under(void);
+  if (playing) {
+    if (sOpen || app_overlay == &searchLayer || ph_sheet_under_search()) {
+      sSuspended = 1; q_recent_add(Q.q); sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_set(&sA, 0); ph_sheet_clear_under();
+      if (app_overlay == &searchLayer) app_overlay = NULL;
+    }
+  } else if (sSuspended && (!app_overlay || app_overlay == &searchLayer)) {
+    sSuspended = 0; ph_search_restore();
+  }
+}
 int ph_search_on(void) { return sOpen; }
 int ph_search_shown(void) { return (sOpen || app_overlay == &searchLayer) && sA.v > 0.001f; } /* (drawn this frame: open, or still fading) */
 static void so_key_back(void);
 void ph_search_close(void) { if (sOpen) so_key_back(); } /* (a place in the bar tapped: search goes, the page shows) */
-static void so_key_back(void) { sOpen = 0; Q.editing = 0; phone_keyboard(0); tween_to(&sA, 0, 0.2f, EASE_CSS_EASE); }
+static void so_key_back(void) { extern void ph_sheet_clear_under(void); sSuspended = 0; sOpen = 0; Q.editing = 0; phone_keyboard(0); ph_sheet_clear_under(); tween_to(&sA, 0, 0.2f, EASE_CSS_EASE); }
 /* the keyboard's delete key: the field being typed in (the search layer, or the sign-in page) */
 void phone_backspace(void) {
   if (sOpen) { if (Q.q[0]) { ted_backspace(q_ed()); Q.typedAt = app_now(); Q.asked = 0; Q.sugAsked = 0; } return; }
