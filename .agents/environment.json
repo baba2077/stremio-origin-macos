@@ -1,0 +1,3 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; if [ \"$(uname -s)\" = Linux ] && command -v apt-get >/dev/null 2>&1; then sudo env DEBIAN_FRONTEND=noninteractive apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang pkg-config zlib1g-dev libcurl4-openssl-dev libsdl2-dev ffmpeg libavformat-dev libavcodec-dev libswresample-dev libavutil-dev lsof perl rsync; fi && (command -v cargo >/dev/null 2>&1 && cargo fetch --locked --manifest-path tools/dovi/Cargo.toml || true)"
+}
