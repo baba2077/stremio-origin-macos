@@ -1119,7 +1119,8 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
     o->p2p = 1; }
   else if (ext && *ext) copy_str(o->ext, sizeof o->ext, ext); /* a web page (or a stremio:// link): another device opens it */
   else return 0;
-  copy_str(o->addon, sizeof o->addon, addon); copy_str(o->name, sizeof o->name, js_str(s, "name", "")); copy_str(o->title, sizeof o->title, js_str(s, "description", js_str(s, "title", "")));
+  copy_str(o->addon, sizeof o->addon, addon); copy_str(o->name, sizeof o->name, js_str(s, "name", ""));
+  { const char *desc = js_str(s, "description", NULL); if (!desc || !*desc) desc = js_str(s, "title", ""); copy_str(o->title, sizeof o->title, desc); }
   const cJSON *bh = js_obj(s, "behaviorHints"); copy_str(o->filename, sizeof o->filename, js_str(bh, "filename", "")); copy_str(o->binge, sizeof o->binge, js_str(bh, "bingeGroup", ""));
   o->notWeb = js_bool(bh, "notWebReady", 0); o->size = js_numstr(bh, "videoSize", 0); copy_str(o->hash, sizeof o->hash, js_str(bh, "videoHash", ""));
   const cJSON *ph = js_obj(bh, "proxyHeaders"); if (o->url[0] && !o->p2p && strncmp(o->url, "ytid:", 5)) { hdr_lines(js_obj(ph, "request"), o->hdrs, sizeof o->hdrs); hdr_lines(js_obj(ph, "response"), o->rhdrs, sizeof o->rhdrs); }

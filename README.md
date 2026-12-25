@@ -66,7 +66,7 @@
 | Card options menu | Right-click (or `Ctrl` + Click) |
 
 ## Install
-1. Download the `.dmg` (`Stremio-Origin-1.2.6-macos-arm64.dmg`, formatted as HFS+ for broad macOS compatibility) or `.zip` from [Releases](../../releases).
+1. Download the `.dmg` (`Stremio-Origin-1.2.7-macos-arm64.dmg`, formatted as HFS+ for broad macOS compatibility) or `.zip` from [Releases](../../releases).
 2. Drag **Stremio Origin.app** into your **Applications** folder.
 3. Because the release is ad-hoc signed rather than Apple-notarized, on first launch macOS Gatekeeper may ask to confirm:
    - Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**, **or**
